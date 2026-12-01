@@ -496,10 +496,9 @@
     animation: pop 0.62s cubic-bezier(.18, .9, .32, 1) both;
   }
   @keyframes pop {
-    0%   { transform: scale(1);   box-shadow: 0 0 0 0 rgba(255, 92, 240, 0.95); }
-    20%  { transform: scale(3.1); box-shadow: 0 0 0 0.16em rgba(255, 92, 240, 0.8); }
-    60%  { transform: scale(2.4); }
-    100% { transform: scale(1);   box-shadow: 0 0 0 1.2em rgba(255, 92, 240, 0); }
+    0%   { transform: scale(1); }
+    25%  { transform: scale(3.2); }
+    100% { transform: scale(2.5); }
   }
 
   /* the spark: a flat four-point star, no gradient */
@@ -513,7 +512,7 @@
     width: 2.4em;
     height: 2.4em;
     margin: -1.2em 0 0 -1.2em;
-    background: #fff;
+    background: var(--mut);
     clip-path: polygon(50% 0%, 57% 43%, 100% 50%, 57% 57%, 50% 100%, 43% 57%, 0% 50%, 43% 43%);
     pointer-events: none;
     /* Behind the letters. The parent is positioned, so a negative z-index paints
@@ -531,16 +530,26 @@
 
   /* Held for the whole step, and independent of any animation: a solid magenta
      block with a white border, which reads at a glance across the full gene. */
+  /* Held until the next lineage. It stays enlarged so the codon can actually be
+     read: a transform that comes to rest is re-rasterised at its final size, so
+     the glyphs are sharp, and black on white is the most legible pairing left at
+     this font size. No reflow, because transform never moves its neighbours. */
   #results-stage .cod.lit-hold, #results-stage .aa.lit-hold {
     position: relative;
-    z-index: 4;
+    z-index: 5;
+    transform: scale(2.5);
     transform-origin: center;
-    background: var(--mut);
-    outline: 2px solid #fff;
-    outline-offset: 1px;
+    background: #fff;
+    /* The glyphs overflow their own line box, so a plain background stops short of
+       the letters. A spread shadow paints outside the box and never reflows, so the
+       white reaches past the text and the magenta ring sits outside that. */
+    box-shadow: 0 0 0 0.5em #fff, 0 0 0 0.68em var(--mut);
     border-radius: 2px;
   }
-  #results-stage .cod.lit-hold .base { color: #0b0f14; }
+  #results-stage .cod.lit-hold .base { color: #000; }
+  #results-stage .aa.lit-hold { color: #000; }
+  /* the base that actually changed still reads magenta inside the white block */
+  #results-stage .cod.lit-hold .base.mut { background: var(--mut); color: #000; }
 
   @media (prefers-reduced-motion: reduce) {
     .base.rev.on, .base.lit, .aa.on, #results-stage { animation: none; }
@@ -1497,7 +1506,7 @@ resetBtn.addEventListener('click', () => {
 });
 
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-01f');
+console.log('Tree of Lineages \u2014 build 2026-12-01i');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
@@ -1817,22 +1826,31 @@ function renderPanel(row, i, verdict) {
 }
 
 // The five things a codon shows: its codon group in each strand, and its chip.
+// Each is paired with the panel that scrolls it, so the growth can be anchored
+// away from that panel's edge.
 function codonParts(k) {
   const c = res.codons[k];
   if (!c) return [];
   const out = [];
-  for (const s of [dnaSpans[c.pos], tmplSpans[c.pos], rnaSpans[k * 3], trnaSpans[k * 3]]) {
-    if (!s) continue;
-    const p = s.parentNode;
-    out.push(p && p.classList && p.classList.contains('cod') ? p : s);
-  }
-  if (chips[k]) out.push(chips[k]);
+  const add = (span, box) => {
+    if (!span) return;
+    const p = span.parentNode;
+    out.push([p && p.classList && p.classList.contains('cod') ? p : span, box]);
+  };
+  add(dnaSpans[c.pos], dnaQ.box);
+  add(tmplSpans[c.pos], tmplQ.box);
+  add(rnaSpans[k * 3], rnaQ.box);
+  add(trnaSpans[k * 3], trnaQ.box);
+  add(chips[k], aaQ.box);
   return out;
 }
 
 // Grow what this lineage changed, let it settle back, and bring it into view.
 function flashHits(hits) {
-  for (const el of tour.grown) el.classList.remove('grow', 'lit-hold');
+  for (const el of tour.grown) {
+    el.classList.remove('grow', 'lit-hold');
+    el.style.transformOrigin = '';
+  }
   tour.grown = [];
   if (!hits.length) return;
 
@@ -1846,10 +1864,24 @@ function flashHits(hits) {
     }
   }
 
-  const els = [];
-  for (const k of hits.slice(0, 40)) els.push(...codonParts(k));
-  if (!els.length) return;
+  const pairs = [];
+  for (const k of hits.slice(0, 40)) pairs.push(...codonParts(k));
+  if (!pairs.length) return;
+  const els = pairs.map(p => p[0]);
   tour.grown = els;
+
+  // A codon on a panel's first line would have the top of its enlarged box clipped
+  // by that panel's scroll edge, which is what made those ones unreadable. Grow from
+  // whichever corner keeps the whole thing inside. Measured first, written after, so
+  // this costs one layout rather than one per element.
+  const origins = pairs.map(([el, box]) => {
+    const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const padY = r.height * 1.4, padX = r.width * 1.1;
+    const v = (r.top - b.top) < padY ? 'top' : (b.bottom - r.bottom) < padY ? 'bottom' : 'center';
+    const h = (r.left - b.left) < padX ? 'left' : (b.right - r.right) < padX ? 'right' : 'center';
+    return v + ' ' + h;
+  });
+  pairs.forEach(([el], i) => { el.style.transformOrigin = origins[i]; });
 
   // The marker is static and stays up for the whole step, so the change stays
   // findable after the motion has finished.
