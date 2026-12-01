@@ -376,7 +376,7 @@
      changes the height of the five panels above it. */
   #tour {
     width: min(1180px, 94vw);
-    max-height: 88px;
+    max-height: 92px;
     box-sizing: border-box;
     padding: 7px 12px 6px;
     text-align: left;
@@ -406,16 +406,6 @@
     color: var(--accent);
   }
   #t-state.paused { color: var(--warn); }
-  #t-sig {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--fg);
-  }
-  #t-sig .g { color: var(--muted); }
   #t-count {
     flex: none;
     font-size: 11px;
@@ -449,12 +439,13 @@
 
   #t-muts {
     display: flex;
-    flex: 0 1 auto;
-    gap: 5px;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 4px;
     min-width: 0;
-    max-width: 58%;
-    overflow-x: auto;
-    overflow-y: hidden;
+    max-height: 46px;          /* two rows of chips, then it scrolls */
+    overflow-y: auto;
     scrollbar-width: none;
   }
   #t-muts::-webkit-scrollbar { display: none; }
@@ -482,9 +473,11 @@
     text-overflow: ellipsis;
     color: var(--mut);
   }
+  #t-verdict .d { color: var(--muted); }
   #t-verdict.silent { color: var(--muted); }
   #t-keys {
     flex: none;
+    align-self: flex-end;
     font-size: 11px;
     color: var(--muted);
     letter-spacing: 0.04em;
@@ -554,14 +547,13 @@
     <div class="t-row">
       <span class="t-label">Tree of Lineages</span>
       <span id="t-state"></span>
-      <span id="t-sig"></span>
+      <span id="t-verdict"></span>
       <span id="t-count"></span>
       <button id="t-end" type="button" title="End the tour and put the reference spike back">end</button>
     </div>
     <div id="t-bar"><div id="t-fill"></div></div>
     <div class="t-row">
       <span id="t-muts"></span>
-      <span id="t-verdict"></span>
       <span id="t-keys">space pause &middot; &larr;&rarr; step &middot; &uarr;&darr; speed &middot; esc end</span>
     </div>
   </div>
@@ -1494,7 +1486,7 @@ const LIN_ROWS = (SPIKE ? JSON.parse($('lineage-data').textContent) : []).map(ro
 
 const DELAYS = [2000, 1200, 800, 500, 320, 200, 120];
 const tourBtn = $('tour-btn'), tourPanel = $('tour'), tFill = $('t-fill'), tEnd = $('t-end');
-const tState = $('t-state'), tCount = $('t-count'), tSig = $('t-sig'),
+const tState = $('t-state'), tCount = $('t-count'),
       tMuts = $('t-muts'), tVerdict = $('t-verdict');
 let tour = null;   // { i, speed, timer, paused, refSeq, refCodons, patched, domIsRef }
 
@@ -1513,6 +1505,18 @@ function setPaused(p) {
   tState.textContent = p ? 'paused' : 'lighting';
   tState.classList.toggle('paused', p);
   updateTour();
+}
+
+// The mutation names HS Life Science asks for: silent, missense, nonsense,
+// insertion, deletion, frameshift. Kept to a label plus one short detail, since
+// the chips beside it already spell out every residue that changed.
+function nameMutation(o) {
+  if (o.frameshift) return 'Frameshift \u00b7 from residue ' + o.first;
+  if (o.stopAt) return 'Nonsense \u00b7 stop at residue ' + o.stopAt;
+  if (o.net < 0) return 'Deletion \u00b7 in frame, ' + plural(-o.net / 3, 'residue') + ' lost';
+  if (o.net > 0) return 'Insertion \u00b7 in frame, ' + plural(o.net / 3, 'residue') + ' gained';
+  if (o.ins || o.dels) return 'Insertion + deletion \u00b7 in frame';
+  return (o.changed ? 'Missense \u00b7 ' : 'Silent \u00b7 ') + plural(o.subs, 'substitution');
 }
 
 function applyEdits(base, edits) {
@@ -1613,13 +1617,9 @@ function paintFast(mut, row, d) {
   }
   cmp = { ops: [], mutated: d.diffBases, delBefore: new Set(), changedRes,
           summary: row.summary, counts: row.counts };
-  const list = hits.map(k => (changedRes.has(k) ? changedRes.get(k) : tour.refCodons[k].abbr) +
-                            (k + 1) + ' → ' + res.codons[k].abbr);
-  const verdict = changedRes.size === 0
-    ? { silent: true, text: 'Silent (' + row.summary + '): the mRNA changed but every amino acid is the same, so the spike is unchanged.' }
-    : { silent: false, text: 'Missense (' + row.summary + '): ' +
-        list.filter((_, n) => changedRes.has(hits[n])).slice(0, 6).join(', ') +
-        (changedRes.size > 6 ? ' and ' + (changedRes.size - 6) + ' more' : '') + '.' };
+  const verdict = { silent: changedRes.size === 0,
+                    text: nameMutation({ net: 0, subs: row.counts.subs, ins: row.counts.ins,
+                                         dels: row.counts.dels, changed: changedRes.size }) };
   return { hits, verdict };
 }
 
@@ -1652,19 +1652,17 @@ function paintFull(mut, row) {
   const frameshift = ((net % 3) + 3) % 3 !== 0;
 
   const changedRes = new Map();
-  const refNumOf = new Map();   // chain index -> the residue number it had in the reference
   let first = 0;
   while (first < refChain.length && first < mutChain.length && refChain[first] === mutChain[first]) first++;
   if (frameshift) {
     // past the shift nothing lines up, so every residue from the shift on differs
     for (let k = first; k < mutChain.length; k++) {
       changedRes.set(k, refChain[k] === undefined ? null : refChain[k]);
-      refNumOf.set(k, k + 1);
     }
   } else {
     for (const o of diffSeq(refChain, mutChain) || []) {
-      if (o.t === 'sub') { changedRes.set(o.b, refChain[o.a]); refNumOf.set(o.b, o.a + 1); }
-      else if (o.t === 'ins') { changedRes.set(o.b, null); refNumOf.set(o.b, null); }
+      if (o.t === 'sub') changedRes.set(o.b, refChain[o.a]);
+      else if (o.t === 'ins') changedRes.set(o.b, null);
     }
   }
 
@@ -1677,25 +1675,9 @@ function paintFull(mut, row) {
   tour.domIsRef = false;
   tour.patched = new Set();
 
-  const residues = mutChain.filter(a => a !== 'Stop').length;
-  let text;
-  if (frameshift) {
-    text = 'Frameshift (' + row.summary + '): the reading frame shifts from residue ' + (first + 1) +
-           ', so everything after it differs and ' +
-           (r.terminated ? 'translation ends after ' + plural(residues, 'residue') : 'no stop codon is reached') + '.';
-  } else {
-    // numbered as in the reference spike, so the list matches the notation above it
-    const list = [...changedRes.keys()].slice(0, 5)
-      .map(k => (changedRes.get(k) || 'new residue ') + (refNumOf.get(k) || '') +
-                ' \u2192 ' + mutChain[k]).join(', ');
-    const more = changedRes.size > 5 ? ' and ' + (changedRes.size - 5) + ' more' : '';
-    text = (net === 0 ? 'In-frame rearrangement (' : net > 0 ? 'In-frame insertion (' : 'In-frame deletion (') +
-           row.summary + '): the protein ' +
-           (net === 0 ? 'keeps its ' + plural(refChain.length, 'residue')
-                      : (net > 0 ? 'gains ' : 'loses ') + plural(Math.abs(net) / 3, 'residue')) +
-           '. ' + (list ? list + more + '.' : 'No amino acid changes.') +
-           (scrambled ? ' One stretch is read out of frame before the sequence realigns.' : '');
-  }
+  const text = nameMutation({ frameshift, first: first + 1, net,
+                              subs: row.counts.subs, ins: row.counts.ins, dels: row.counts.dels,
+                              changed: changedRes.size });
 
   const hits = new Set(changedRes.keys());
   for (const p of mutated) hits.add((p - p % 3) / 3);
@@ -1757,14 +1739,11 @@ function showChipTip(el, tok, mut) {
 }
 
 function renderPanel(row, i, verdict) {
-  tCount.textContent = (i + 1) + ' / ' + LIN_ROWS.length + ' · index ' + row.id;
+  tCount.textContent = (i + 1) + ' / ' + LIN_ROWS.length;
   tFill.style.width = ((i + 1) / LIN_ROWS.length * 100).toFixed(2) + '%';
   tState.textContent = tour.paused ? 'paused' : 'lighting';
   tState.classList.toggle('paused', tour.paused);
 
-  tSig.replaceChildren(mk('span', 'g', 'S: '), mk('span', '', row.aa),
-                       mk('span', 'g', '  ·  ' + row.nt));
-  tSig.title = row.aa + '\n' + row.nt;
 
   tMuts.replaceChildren(...row.marks.map(({ tok, mut }) => {
     const m = AA_TOK_RE.exec(tok) || [];
@@ -1783,7 +1762,7 @@ function renderPanel(row, i, verdict) {
   }));
 
   tVerdict.textContent = verdict.text;
-  tVerdict.title = verdict.text;
+  tVerdict.title = 'S: ' + row.aa + '\n' + row.nt;
   tVerdict.classList.toggle('silent', !!verdict.silent);
 }
 
@@ -1861,9 +1840,8 @@ function startTour() {
   tourPanel.hidden = false;
   tState.textContent = 'lighting';
   tCount.textContent = '1 / ' + LIN_ROWS.length;
-  tSig.textContent = 'Reading the spike reference\u2026';
   tMuts.replaceChildren();
-  tVerdict.textContent = '';
+  tVerdict.textContent = 'Reading the spike reference\u2026';
   updateTour();
   tourPanel.focus({ preventScroll: true });
   // the first draw can rebuild every panel, so let the button paint first
