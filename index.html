@@ -484,14 +484,59 @@
     white-space: nowrap;
   }
 
-  /* the change in each of the five panels grows, then settles back */
-  .grow { position: relative; z-index: 3; animation: grow 0.6s ease-out; }
-  @keyframes grow {
-    0%   { transform: scale(1); }
-    30%  { transform: scale(2.2); }
-    100% { transform: scale(1); }
+  /* The change in each of the five panels pops: the codon swells, a flat ring
+     springs out past it, and a small spark turns and fades. Over in 0.62s.
+     The selectors carry #results-stage because the tour sets .instant on it,
+     which otherwise switches the chip animation off. */
+  #results-stage .cod.grow, #results-stage .aa.grow,
+  #results-stage.instant .cod.grow, #results-stage.instant .aa.grow,
+  #results-stage.touring .cod.grow, #results-stage.touring .aa.grow {
+    position: relative;
+    z-index: 6;
+    animation: pop 0.62s cubic-bezier(.18, .9, .32, 1) both;
   }
-  .grow-hold { position: relative; z-index: 3; outline: 0.12em solid var(--mut); }
+  @keyframes pop {
+    0%   { transform: scale(1);   box-shadow: 0 0 0 0 rgba(255, 92, 240, 0.95); }
+    20%  { transform: scale(3.1); box-shadow: 0 0 0 0.16em rgba(255, 92, 240, 0.8); }
+    60%  { transform: scale(2.4); }
+    100% { transform: scale(1);   box-shadow: 0 0 0 1.2em rgba(255, 92, 240, 0); }
+  }
+
+  /* the spark: a flat four-point star, no gradient */
+  #results-stage .cod.grow::before, #results-stage .aa.grow::before,
+  #results-stage.instant .cod.grow::before, #results-stage.instant .aa.grow::before,
+  #results-stage.touring .cod.grow::before, #results-stage.touring .aa.grow::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 2.4em;
+    height: 2.4em;
+    margin: -1.2em 0 0 -1.2em;
+    background: #fff;
+    clip-path: polygon(50% 0%, 57% 43%, 100% 50%, 57% 57%, 50% 100%, 43% 57%, 0% 50%, 43% 43%);
+    pointer-events: none;
+    animation: spark 0.62s ease-out both;
+  }
+  @keyframes spark {
+    0%   { transform: scale(0.2) rotate(0deg);   opacity: 0; }
+    18%  { transform: scale(1) rotate(38deg);    opacity: 0.85; }
+    70%  { transform: scale(1.8) rotate(95deg);  opacity: 0; }
+    100% { transform: scale(2) rotate(115deg);   opacity: 0; }
+  }
+
+  /* Held for the whole step, and independent of any animation: a solid magenta
+     block with a white border, which reads at a glance across the full gene. */
+  #results-stage .cod.lit-hold, #results-stage .aa.lit-hold {
+    position: relative;
+    z-index: 4;
+    transform-origin: center;
+    background: var(--mut);
+    outline: 2px solid #fff;
+    outline-offset: 1px;
+    border-radius: 2px;
+  }
+  #results-stage .cod.lit-hold .base { color: #0b0f14; }
 
   @media (prefers-reduced-motion: reduce) {
     .base.rev.on, .base.lit, .aa.on, #results-stage { animation: none; }
@@ -1448,6 +1493,7 @@ resetBtn.addEventListener('click', () => {
 });
 
 // ---------- Tree of Lineages ----------
+console.log('Tree of Lineages \u2014 build 2026-12-01e');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
@@ -1782,7 +1828,7 @@ function codonParts(k) {
 
 // Grow what this lineage changed, let it settle back, and bring it into view.
 function flashHits(hits) {
-  for (const el of tour.grown) el.classList.remove('grow', 'grow-hold');
+  for (const el of tour.grown) el.classList.remove('grow', 'lit-hold');
   tour.grown = [];
   if (!hits.length) return;
 
@@ -1797,13 +1843,18 @@ function flashHits(hits) {
   }
 
   const els = [];
-  for (const k of hits.slice(0, 12)) els.push(...codonParts(k));
+  for (const k of hits.slice(0, 40)) els.push(...codonParts(k));
   if (!els.length) return;
   tour.grown = els;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    els.forEach(el => el.classList.add('grow-hold'));   // no motion: just mark it
-    return;
-  }
+
+  // The marker is static and stays up for the whole step, so the change stays
+  // findable after the motion has finished.
+  els.forEach(el => el.classList.add('lit-hold'));
+  // The pop deliberately ignores the machine's "reduce motion" setting: growing the
+  // changed codon is the point of this view, and it was asked for directly. It is a
+  // brief scale on a small element, not panning or parallax. To hand the setting back
+  // control, put this line in front of the two below:
+  //   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   void document.body.offsetWidth;                        // one reflow, then start them together
   els.forEach(el => el.classList.add('grow'));
 }
