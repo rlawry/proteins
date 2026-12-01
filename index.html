@@ -516,6 +516,10 @@
     background: #fff;
     clip-path: polygon(50% 0%, 57% 43%, 100% 50%, 57% 57%, 50% 100%, 43% 57%, 0% 50%, 43% 43%);
     pointer-events: none;
+    /* Behind the letters. The parent is positioned, so a negative z-index paints
+       the spark above the parent's own background but under its text: the codon
+       stays readable while it grows, which is the whole point of the growing. */
+    z-index: -1;
     animation: spark 0.62s ease-out both;
   }
   @keyframes spark {
@@ -1493,7 +1497,7 @@ resetBtn.addEventListener('click', () => {
 });
 
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-01e');
+console.log('Tree of Lineages \u2014 build 2026-12-01f');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
