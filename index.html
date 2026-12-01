@@ -82,6 +82,57 @@
     60% { transform: translateX(5px); color: var(--err); }
   }
 
+  /* ---------- wrap: the typed sequence recedes like an opening crawl ---------- */
+  #wrap-btn {
+    position: absolute;
+    left: 24px;
+    bottom: 20px;
+    z-index: 3;
+    font: inherit;
+    font-size: 15px;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    padding: 6px 4px;
+    cursor: pointer;
+  }
+  #wrap-btn:hover, #wrap-btn:focus-visible { color: var(--fg); outline: none; }
+  #wrap-btn[aria-pressed="true"] { color: var(--accent); }
+
+  /* The vanishing point sits 100px above the top of the window. The crawl is
+     anchored at its own bottom edge and tipped away from the viewer, so each
+     line above the newest one is further off. */
+  #crawl-stage {
+    position: absolute;
+    left: 0; right: 0; top: 0; bottom: 118px;
+    overflow: hidden;
+    perspective: 300px;
+    perspective-origin: 50% -100px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  #crawl {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 46ch;
+    margin-left: -23ch;
+    transform-origin: 50% 100%;
+    transform: rotateX(56deg);
+    font-size: clamp(15px, 2.1vw, 30px);
+    line-height: 1.34;
+    white-space: pre;
+    text-align: left;
+  }
+  /* each line carries its own flat opacity, so the fade has no gradient in it */
+  .c-line { display: block; }
+  .c-line .umut { color: var(--mut); }
+  .c-cursor { color: var(--accent); animation: blink 1s steps(1) infinite; }
+
+  #entry-stage.wrap #line { display: none; }
+  #entry-stage.wrap #entry { top: auto; bottom: 14px; transform: none; }
+
   /* ---------- results stage ---------- */
   #results-stage {
     position: fixed; inset: 0;
@@ -561,6 +612,7 @@
 <body>
 
 <main id="entry-stage">
+  <div id="crawl-stage" hidden aria-hidden="true"><div id="crawl"></div></div>
   <div id="entry">
     <div id="line"><span id="typed"></span><span id="cursor">_</span></div>
     <p class="prompt" id="p-enter">Enter A, T, G or C.</p>
@@ -572,6 +624,8 @@
     <p class="s-title">Pre-made structures &middot; click one, or arrow keys + enter &middot; &amp; to close</p>
     <div id="s-grid"></div>
   </div>
+
+  <button id="wrap-btn" type="button" aria-pressed="false">wrap</button>
 </main>
 
 <div id="results-stage" hidden>
@@ -912,10 +966,12 @@ let origin = [];             // per typed base: 1 = typed by the user over a str
 let auto = null;             // { ref, i, delay, timer, paused, done } while a structure is typing itself
 let cmp = null;              // comparison of the submitted sequence with `structure`
 let gridOpen = false, gridIdx = -1;
+let wrapMode = false;        // the typed sequence is shown as a receding crawl
 let infoOpen = false;
 
 // ---------- input stage ----------
 function renderTyped(slide) {
+  if (wrapMode) { renderCrawl(); return; }
   const tail = seq.slice(-300);            // far more than ever fits on screen
   const marks = origin.slice(-300);
   if (!marks.includes(1)) {
@@ -1505,8 +1561,62 @@ resetBtn.addEventListener('click', () => {
   capture.focus({ preventScroll: true });
 });
 
+// ---------- wrap: the typed sequence recedes like an opening crawl ----------
+const crawlStage = $('crawl-stage'), crawlEl = $('crawl'), wrapBtn = $('wrap-btn');
+const CRAWL_COLS = 46;      // matches the 46ch width of #crawl, so lines never re-break
+const CRAWL_LINES = 16;     // beyond this the text has faded out anyway
+
+// Lines are cut from the start of the sequence, not the end, so a line once drawn
+// keeps its contents: typing adds to the bottom line and pushes the rest away.
+function renderCrawl() {
+  const cols = CRAWL_COLS, N = CRAWL_LINES;
+  const total = Math.max(1, Math.ceil(seq.length / cols));
+  const first = Math.max(0, total - N);
+  const frag = document.createDocumentFragment();
+  for (let L = first; L < total; L++) {
+    const a = L * cols, b = Math.min(seq.length, a + cols);
+    const text = seq.slice(a, b), marks = origin.slice(a, b);
+    const line = mk('div', 'c-line');
+    const depth = total - 1 - L;                       // 0 is the nearest line
+    const t = N <= 1 ? 0 : depth / (N - 1);
+    line.style.opacity = Math.max(0, 1 - Math.pow(t, 0.62)).toFixed(3);
+    if (!marks.includes(1)) {
+      line.textContent = text;
+    } else {
+      // bases typed over a pre-made structure keep the mutation colour
+      let run = '', runMark = marks[0];
+      const flush = () => {
+        if (!run) return;
+        line.append(mk('span', runMark ? 'umut' : '', run));
+        run = '';
+      };
+      for (let i = 0; i < text.length; i++) {
+        if (marks[i] !== runMark) { flush(); runMark = marks[i]; }
+        run += text[i];
+      }
+      flush();
+    }
+    if (L === total - 1) line.append(mk('span', 'c-cursor', '_'));
+    frag.append(line);
+  }
+  crawlEl.replaceChildren(frag);
+}
+
+function setWrap(on) {
+  wrapMode = on;
+  entryStage.classList.toggle('wrap', on);
+  crawlStage.hidden = !on;
+  wrapBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (on) renderCrawl(); else renderTyped(false);
+  focusCapture();
+}
+
+wrapBtn.addEventListener('mousedown', e => e.preventDefault());   // keep the caret in the input
+wrapBtn.addEventListener('click', () => setWrap(!wrapMode));
+// ---------- end wrap ----------
+
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-01i');
+console.log('Tree of Lineages \u2014 build 2026-12-01j');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
