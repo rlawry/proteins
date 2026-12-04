@@ -133,6 +133,34 @@
   #entry-stage.wrap #line { display: none; }
   #entry-stage.wrap #entry { top: auto; bottom: 14px; transform: none; }
 
+  /* sits on the border between the coding and template panels */
+  #strand-swap {
+    position: absolute;
+    left: 33.3333%;
+    top: 25%;
+    transform: translate(-50%, -50%);
+    z-index: 6;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  #strand-swap:hover, #strand-swap:focus-visible {
+    color: var(--accent);
+    border-color: var(--accent);
+    outline: none;
+  }
+  #strand-swap[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
+
   /* ---------- results stage ---------- */
   #results-stage {
     position: fixed; inset: 0;
@@ -341,6 +369,16 @@
     color: var(--accent);
   }
   #p-status.paused { color: var(--warn); }
+
+  /* the percentage sits under the loading message */
+  #p-pct {
+    display: block;
+    margin-top: 0.5em;
+    font-size: 0.78em;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  #p-status.paused #p-pct { color: var(--muted); }
 
   #structures {
     position: fixed;
@@ -617,7 +655,7 @@
     <div id="line"><span id="typed"></span><span id="cursor">_</span></div>
     <p class="prompt" id="p-enter">Enter A, T, G or C.</p>
     <p class="prompt" id="p-done">Press enter when done.</p>
-    <p id="p-status" aria-live="polite"></p>
+    <p id="p-status" aria-live="polite"><span id="p-msg"></span><span id="p-pct" aria-hidden="true"></span></p>
   </div>
 
   <div id="structures" hidden>
@@ -629,6 +667,7 @@
 </main>
 
 <div id="results-stage" hidden>
+  <button id="strand-swap" type="button" aria-pressed="false">⇄</button>
   <section class="quad" id="q-dna">
     <h2>Coding DNA &middot; 5'&rarr;3'</h2>
     <div class="box" id="dna-box"><div class="seq" id="dna"></div></div>
@@ -1012,13 +1051,21 @@ const autoRunning = () => !!auto && !auto.done && !auto.paused;
 
 function updateStatus() {
   pStatus.classList.toggle('paused', !!auto && auto.paused && !auto.done);
-  if (!structure || !auto) { pStatus.textContent = ''; return; }
+  if (!structure || !auto) { pMsg.textContent = ''; pPct.textContent = ''; return; }
   if (auto.done) {
-    pStatus.textContent = structure.name + ' typed (' + seq.length + ' bases). Edit it if you like, then press enter.';
+    pMsg.textContent = structure.name + ' typed (' + seq.length + ' bases). Edit it if you like, then press enter.';
+    pPct.textContent = '';
   } else if (auto.paused) {
-    pStatus.textContent = 'Paused. Type a mutation (A, T, G, C, or backspace), then space to resume.';
+    // the percentage stays on screen, frozen where it stopped
+    pMsg.textContent = 'Paused. Type a mutation (A, T, G, C, or backspace), then space to resume.';
+  } else if (wrapMode) {
+    // the crawl shows its own progress, so it keeps the plain message
+    pMsg.textContent = 'Typing ' + structure.name + '… space to pause.';
+    pPct.textContent = '';
   } else {
-    pStatus.textContent = 'Typing ' + structure.name + '… space to pause.';
+    auto.word = null;
+    auto.pct = -1;
+    updateLoading();
   }
 }
 
@@ -1032,6 +1079,7 @@ function autoStep() {
   seq += auto.ref[auto.i++];
   origin.push(0);
   renderTyped(auto.delay >= 40);
+  updateLoading();
   if (auto.i >= auto.ref.length) {
     clearInterval(auto.timer);
     auto.done = true;
@@ -1047,7 +1095,8 @@ function startAuto(s) {
   closeGrid();
   // roughly 15 s for the longest sequences, never slower than a brisk typist
   const delay = Math.min(60, Math.max(8, Math.round(15000 / s.sequence.length)));
-  auto = { ref: s.sequence, i: 0, delay, paused: false, done: false, timer: 0 };
+  auto = { ref: s.sequence, i: 0, delay, paused: false, done: false, timer: 0,
+           t0: performance.now(), pausedMs: 0, pausedAt: 0, word: null, pct: -1 };
   auto.timer = setInterval(autoStep, delay);
   renderTyped(false);
   updateStatus();
@@ -1056,6 +1105,10 @@ function startAuto(s) {
 function toggleAutoPause() {
   if (!auto || auto.done) return;
   auto.paused = !auto.paused;
+  // paused time is not loading time, so the messages do not escalate while stopped
+  const now = performance.now();
+  if (auto.paused) auto.pausedAt = now;
+  else { auto.pausedMs += now - auto.pausedAt; auto.pausedAt = 0; }
   updateStatus();
 }
 
@@ -1351,13 +1404,15 @@ function showFooter(messages) {
   messagesEl.replaceChildren(...messages.map(m => mk('div', 'msg ' + m.kind, m.text)));
   updateSwap();
   updateTour();
+  updateStrandBtn();
   footer.hidden = false;
 }
 
 async function run(input, opts = {}) {
   const token = ++runId;
+  if (!opts.quiet) swapped = false;          // a new sequence always starts the right way round
   const r = decode(input);
-  cmp = structure ? analyze(structure.sequence, input, structure.kind) : null;
+  cmp = (structure && !swapped) ? analyze(structure.sequence, input, structure.kind) : null;
 
   // verdict on the structure first, then the decoder's own warnings
   const messages = [];
@@ -1367,19 +1422,32 @@ async function run(input, opts = {}) {
       messages.push({ kind: 'note', text: 'Magenta marks your edited bases (a bar marks a deleted one); dashed amino acids differ from the reference.' });
     }
   }
+  if (swapped) {
+    messages.push({ kind: 'note', text: 'Showing the other strand: what you entered is now the template. '
+      + 'Mutation marks are off while this is on, and the lineage tour swaps back first.' });
+  }
   messages.push(...r.messages);
 
   entryStage.hidden = true;
   resultsStage.hidden = false;
-  resultsStage.classList.toggle('instant', !!opts.flip);   // a flip skips the pop-in animations
+  resultsStage.classList.toggle('instant', !!opts.flip || !!opts.quiet);   // a flip skips the pop-in animations
   buildResults(r);
   fitAll();
-  if (structure && !opts.flip) openInfo(structure, cmp);
+  if (structure && !opts.flip && !opts.quiet) openInfo(structure, cmp);
 
   if (!r.canBegin) {
     showFooter(messages);
     mode = 'done';
     if (!infoOpen) resetBtn.focus();
+    return;
+  }
+
+  if (opts.quiet) {
+    // strand swap: everything at once, no cascade and no info card
+    r.codons.forEach((_, k) => revealCodon(k));
+    showFooter(messages);
+    mode = 'done';
+    strandBtn.focus();
     return;
   }
 
@@ -1561,6 +1629,75 @@ resetBtn.addEventListener('click', () => {
   capture.focus({ preventScroll: true });
 });
 
+// ---------- strand swap: rebuild from the other strand ----------
+// For when the wrong strand was copied and pasted. What was entered is treated as
+// the template read 5'->3', the way sequences are written in the databases people
+// copy from, so the coding strand is its reverse complement.
+const strandBtn = $('strand-swap');
+const COMPLEMENT = { A: 'T', T: 'A', G: 'C', C: 'G' };
+let swapped = false;              // the view is showing the other strand
+
+function revComp(s) {
+  let out = '';
+  for (let i = s.length - 1; i >= 0; i--) out += COMPLEMENT[s[i]];
+  return out;
+}
+
+function updateStrandBtn() {
+  strandBtn.setAttribute('aria-pressed', swapped ? 'true' : 'false');
+  strandBtn.title = swapped
+    ? 'Showing the other strand. Click to go back to what you entered.'
+    : 'Wrong strand pasted? Rebuild from the other one.';
+}
+
+function swapStrands() {
+  if (mode !== 'done' || !seq) return;
+  stopTour(true);
+  swapped = !swapped;
+  seq = revComp(seq);
+  origin = origin.slice().reverse();
+  mode = 'busy';
+  run(seq, { quiet: true });      // rebuilds everything, no decoding cascade
+}
+
+strandBtn.addEventListener('click', swapStrands);
+// ---------- end strand swap ----------
+
+// ---------- loading readout while a structure types itself ----------
+const pMsg = $('p-msg'), pPct = $('p-pct');
+
+// Keyed off elapsed time, so a short sequence never gets as far as the impatient
+// ones. The spike runs about 31s, insulin about 15s.
+const LOADING_WORDS = [[0, 'loading'], [5000, 'still loading'],
+                       [11000, 'are we still going?'], [18000, 'will this end?']];
+
+function autoElapsed() {
+  if (!auto) return 0;
+  const now = performance.now();
+  return now - auto.t0 - auto.pausedMs - (auto.pausedAt ? now - auto.pausedAt : 0);
+}
+
+function loadingWord(pct, ms) {
+  if (pct >= 90) return 'almost done.';
+  let word = LOADING_WORDS[0][1];
+  for (const [at, w] of LOADING_WORDS) if (ms >= at) word = w;
+  return word;
+}
+
+// Called on every typed base, so it only touches the DOM when the text changes:
+// the percentage moves at most 100 times and the message five.
+function updateLoading() {
+  if (!auto || auto.done || auto.paused || wrapMode) return;
+  const pct = Math.min(100, Math.floor(auto.i / auto.ref.length * 100));
+  const word = loadingWord(pct, autoElapsed());
+  if (word !== auto.word) { auto.word = word; pMsg.textContent = word; }
+  if (pct !== auto.pct) {
+    auto.pct = pct;
+    pPct.textContent = pct + '% of ' + auto.ref.length.toLocaleString() + ' bases · space to pause';
+  }
+}
+// ---------- end loading readout ----------
+
 // ---------- wrap: the typed sequence recedes like an opening crawl ----------
 const crawlStage = $('crawl-stage'), crawlEl = $('crawl'), wrapBtn = $('wrap-btn');
 const CRAWL_COLS = 46;      // matches the 46ch width of #crawl, so lines never re-break
@@ -1616,7 +1753,7 @@ wrapBtn.addEventListener('click', () => setWrap(!wrapMode));
 // ---------- end wrap ----------
 
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-01j');
+console.log('Tree of Lineages \u2014 build 2026-12-04b');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
@@ -2027,6 +2164,8 @@ function tourTick() {
 
 function startTour() {
   if (!onSpike() || tour) return;
+  if (swapped) swapStrands();        // lineages are keyed to the coding strand
+
   runId++;                       // stop any decoding cascade still in flight
   stopAuto();
   clearHighlight();
