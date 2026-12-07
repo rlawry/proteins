@@ -161,6 +161,49 @@
   }
   #strand-swap[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
 
+  /* reading-frame picker and the two highlight toggles, in the coding DNA header */
+  /* Its own row under the heading. In the header it ran past the panel at narrow
+     widths and sat on top of the template strand, out of reach. */
+  #q-dna h2 { margin-bottom: 6px; }
+  .quad { min-width: 0; overflow: hidden; }
+  .q-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0 0 8px;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .q-tools .lbl { color: var(--muted); }
+  .fbtn, .hbtn {
+    font: inherit;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 2px 6px;
+    line-height: 1.3;
+    cursor: pointer;
+  }
+  .fbtn:hover, .hbtn:hover, .fbtn:focus-visible, .hbtn:focus-visible {
+    color: var(--fg); border-color: var(--fg); outline: none;
+  }
+  .fbtn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  #hl-atg[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  #hl-stop[aria-pressed="true"] { color: var(--err); border-color: var(--err); }
+
+  /* flat fills, so a marked codon reads at a glance without hiding its letters */
+  .base.hla { background: rgba(124, 245, 196, 0.26); }
+  .base.hls { background: rgba(255, 107, 122, 0.28); }
+  .aa.hla { box-shadow: inset 0 0 0 0.1em var(--accent), 0 0 0 0.12em var(--accent); }
+  .aa.hls { box-shadow: inset 0 0 0 0.1em var(--err), 0 0 0 0.12em var(--err); }
+
   /* ---------- results stage ---------- */
   #results-stage {
     position: fixed; inset: 0;
@@ -670,6 +713,14 @@
   <button id="strand-swap" type="button" aria-pressed="false">⇄</button>
   <section class="quad" id="q-dna">
     <h2>Coding DNA &middot; 5'&rarr;3'</h2>
+      <div class="q-tools">
+        <span class="lbl">frame</span>
+        <button class="fbtn" type="button" data-frame="0" aria-pressed="true" title="Read in frame 1">1</button>
+        <button class="fbtn" type="button" data-frame="1" aria-pressed="false" title="Read in frame 2">2</button>
+        <button class="fbtn" type="button" data-frame="2" aria-pressed="false" title="Read in frame 3">3</button>
+        <button class="hbtn" type="button" id="hl-atg" aria-pressed="false" title="Highlight every ATG in this frame">ATG</button>
+        <button class="hbtn" type="button" id="hl-stop" aria-pressed="false" title="Highlight every stop codon in this frame">Stop</button>
+      </div>
     <div class="box" id="dna-box"><div class="seq" id="dna"></div></div>
   </section>
   <section class="quad" id="q-tmpl">
@@ -767,13 +818,21 @@ const TEMPLATE_OF = { A: 'T', T: 'A', G: 'C', C: 'G' };
 const MRNA_OF     = { A: 'U', T: 'A', G: 'C', C: 'G' };   // from a template base
 const ANTICODON   = { A: 'U', U: 'A', G: 'C', C: 'G' };   // from an mRNA base
 
-function decode(seq) {
+function decode(seq, frame) {
   const n = seq.length;
-  const start = seq.indexOf('ATG');
+  // frame null: start at the first ATG anywhere. frame 0/1/2: only an ATG that
+  // sits in that frame will do, so the reading really is in the frame asked for.
+  let start = -1;
+  if (frame == null) start = seq.indexOf('ATG');
+  else for (let i = frame; i + 3 <= n; i += 3) {
+    if (seq[i] === 'A' && seq[i + 1] === 'T' && seq[i + 2] === 'G') { start = i; break; }
+  }
   const out = { seq, start, end: 0, codons: [], terminated: false, canBegin: start >= 0, messages: [] };
 
   if (!out.canBegin) {
-    out.messages.push({ kind: 'error', text: 'DNA decoding cannot begin.' });
+    out.messages.push({ kind: 'error', text: frame == null
+      ? 'DNA decoding cannot begin.'
+      : 'DNA decoding cannot begin: no ATG in reading frame ' + (frame + 1) + '.' });
     return out;
   }
 
@@ -1304,6 +1363,8 @@ function buildResults(r) {
     dnaQ.el.appendChild(ds); tmplQ.el.appendChild(ts);
   }
 
+  groupStrands(r);
+
   if (!r.canBegin) {
     for (const q of [rnaQ, trnaQ, aaQ]) q.el.appendChild(mk('span', 'none', '—'));
     return;
@@ -1325,8 +1386,7 @@ function buildResults(r) {
       }
     }
     // group the codon's bases (and any deletion marker between them) in each row
-    for (const [first, last] of [[dnaSpans[c.pos], dnaSpans[c.pos + 2]], [tmplSpans[c.pos], tmplSpans[c.pos + 2]],
-                                 [rnaSpans[k * 3], rnaSpans[k * 3 + 2]], [trnaSpans[k * 3], trnaSpans[k * 3 + 2]]]) {
+    for (const [first, last] of [[rnaSpans[k * 3], rnaSpans[k * 3 + 2]], [trnaSpans[k * 3], trnaSpans[k * 3 + 2]]]) {
       const g = mk('span', 'cod');
       first.parentNode.insertBefore(g, first);
       for (let n = first; n; ) { const nx = n.nextSibling; g.appendChild(n); if (n === last) break; n = nx; }
@@ -1405,14 +1465,18 @@ function showFooter(messages) {
   updateSwap();
   updateTour();
   updateStrandBtn();
+  updateFrameBtns();
   footer.hidden = false;
 }
 
 async function run(input, opts = {}) {
   const token = ++runId;
-  if (!opts.quiet) swapped = false;          // a new sequence always starts the right way round
-  const r = decode(input);
-  cmp = (structure && !swapped) ? analyze(structure.sequence, input, structure.kind) : null;
+  if (!opts.quiet) { swapped = false; frameOverride = null; }   // a new sequence starts plain
+  const r = decode(input, frameOverride);
+  // A different frame renumbers every codon, so a comparison against the reference
+  // would be lining up amino acids that do not correspond.
+  const shifted = frameOverride !== null && frameOverride !== naturalFrame(input);
+  cmp = (structure && !swapped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
 
   // verdict on the structure first, then the decoder's own warnings
   const messages = [];
@@ -1421,6 +1485,10 @@ async function run(input, opts = {}) {
     if (cmp.ops.length) {
       messages.push({ kind: 'note', text: 'Magenta marks your edited bases (a bar marks a deleted one); dashed amino acids differ from the reference.' });
     }
+  }
+  if (shifted) {
+    messages.push({ kind: 'note', text: 'Reading in frame ' + (frameOverride + 1)
+      + ' instead of frame ' + (naturalFrame(input) + 1) + '. Mutation marks are off while the frame is shifted.' });
   }
   if (swapped) {
     messages.push({ kind: 'note', text: 'Showing the other strand: what you entered is now the template. '
@@ -1432,6 +1500,7 @@ async function run(input, opts = {}) {
   resultsStage.hidden = false;
   resultsStage.classList.toggle('instant', !!opts.flip || !!opts.quiet);   // a flip skips the pop-in animations
   buildResults(r);
+  applyHighlights();
   fitAll();
   if (structure && !opts.flip && !opts.quiet) openInfo(structure, cmp);
 
@@ -1447,7 +1516,7 @@ async function run(input, opts = {}) {
     r.codons.forEach((_, k) => revealCodon(k));
     showFooter(messages);
     mode = 'done';
-    strandBtn.focus();
+    (opts.focus || strandBtn).focus();
     return;
   }
 
@@ -1615,6 +1684,11 @@ resetBtn.addEventListener('click', () => {
   structure = null;
   stopTour(true);
   stopAuto();
+  frameOverride = null;
+  swapped = false;
+  hlAtg = hlStop = false;
+  clearHighlights();
+  updateFrameBtns();
   closeGrid();
   infoOpen = false;
   infoEl.hidden = true;
@@ -1629,6 +1703,108 @@ resetBtn.addEventListener('click', () => {
   capture.focus({ preventScroll: true });
 });
 
+// ---------- reading frames and codon highlighting ----------
+const frameBtns = [...document.querySelectorAll('.fbtn')];
+const hlAtgBtn = $('hl-atg'), hlStopBtn = $('hl-stop');
+const STOP_CODONS = ['TAA', 'TAG', 'TGA'];
+let hlAtg = false, hlStop = false, hlMarked = [];
+
+// Which frame the sequence falls into on its own, so picking that one is a no-op
+// and picking another is understood as an override.
+function naturalFrame(s) {
+  const i = s.indexOf('ATG');
+  return i < 0 ? 0 : i % 3;
+}
+
+function activeFrame() {
+  if (res && res.canBegin) return res.start % 3;
+  return frameOverride === null ? 0 : frameOverride;
+}
+
+function updateFrameBtns() {
+  const f = activeFrame();
+  frameBtns.forEach(b => b.setAttribute('aria-pressed', +b.dataset.frame === f ? 'true' : 'false'));
+  hlAtgBtn.setAttribute('aria-pressed', hlAtg ? 'true' : 'false');
+  hlStopBtn.setAttribute('aria-pressed', hlStop ? 'true' : 'false');
+}
+
+function setFrame(f) {
+  if (mode !== 'done' || !seq) return;
+  if (f === activeFrame() && frameOverride !== null) return;
+  stopTour(true);
+  frameOverride = f;
+  mode = 'busy';
+  run(seq, { quiet: true, focus: frameBtns[f] });
+}
+
+frameBtns.forEach(b => b.addEventListener('click', () => setFrame(+b.dataset.frame)));
+
+function clearHighlights() {
+  for (const el of hlMarked) el.classList.remove('hla', 'hls');
+  hlMarked = [];
+}
+
+// Walks the whole sequence in the active frame, not just the translated stretch,
+// so an ATG or a stop sitting outside the reading still shows up.
+function applyHighlights() {
+  clearHighlights();
+  if (!hlAtg && !hlStop) return;
+  const s = res ? res.seq : '';
+  const off = activeFrame();
+  const inChain = i => res && res.canBegin && (i - res.start) % 3 === 0 &&
+                       i >= res.start && (i - res.start) / 3 < res.codons.length;
+  for (let i = off; i + 3 <= s.length; i += 3) {
+    const cod = s.slice(i, i + 3);
+    const atg = hlAtg && cod === 'ATG';
+    const stop = hlStop && STOP_CODONS.includes(cod);
+    if (!atg && !stop) continue;
+    const cls = atg ? 'hla' : 'hls';
+    const mark = el => { if (el) { el.classList.add(cls); hlMarked.push(el); } };
+    const k = inChain(i) ? (i - res.start) / 3 : -1;
+    for (let m = 0; m < 3; m++) {
+      mark(dnaSpans[i + m]);
+      mark(tmplSpans[i + m]);
+      if (k >= 0) { mark(rnaSpans[k * 3 + m]); mark(trnaSpans[k * 3 + m]); }
+    }
+    if (k >= 0) mark(chips[k]);
+  }
+}
+
+function toggleHl(which) {
+  if (which === 'atg') hlAtg = !hlAtg; else hlStop = !hlStop;
+  updateFrameBtns();
+  applyHighlights();
+}
+hlAtgBtn.addEventListener('click', () => toggleHl('atg'));
+hlStopBtn.addEventListener('click', () => toggleHl('stop'));
+// Every base sits in a codon-sized group, translated or not, so the 0.5em gap on
+// .cod applies the whole way down. Before this, the untranslated head and tail were
+// bare spans that packed tight and broke mid-codon, so spacing and wrapping changed
+// at the start codon.
+function groupStrands(r) {
+  const n = r.seq.length;
+  if (!n) return;
+  const off = ((r.canBegin ? r.start : (frameOverride || 0)) % 3 + 3) % 3;
+  const bounds = [];
+  if (off > 0) bounds.push([0, off - 1]);          // the odd bases ahead of the frame
+  for (let i = off; i < n; i += 3) bounds.push([i, Math.min(n - 1, i + 2)]);
+  for (const [a, b] of bounds) {
+    for (const arr of [dnaSpans, tmplSpans]) {
+      const first = arr[a], last = arr[b];
+      if (!first || !last) continue;
+      const g = mk('span', 'cod');
+      first.parentNode.insertBefore(g, first);
+      for (let node = first; node; ) {
+        const nx = node.nextSibling;
+        g.appendChild(node);                        // carries any deletion marker along
+        if (node === last) break;
+        node = nx;
+      }
+    }
+  }
+}
+// ---------- end reading frames ----------
+
 // ---------- strand swap: rebuild from the other strand ----------
 // For when the wrong strand was copied and pasted. What was entered is treated as
 // the template read 5'->3', the way sequences are written in the databases people
@@ -1636,6 +1812,7 @@ resetBtn.addEventListener('click', () => {
 const strandBtn = $('strand-swap');
 const COMPLEMENT = { A: 'T', T: 'A', G: 'C', C: 'G' };
 let swapped = false;              // the view is showing the other strand
+let frameOverride = null;         // null means wherever the first ATG falls
 
 function revComp(s) {
   let out = '';
@@ -1753,7 +1930,7 @@ wrapBtn.addEventListener('click', () => setWrap(!wrapMode));
 // ---------- end wrap ----------
 
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-04b');
+console.log('Tree of Lineages \u2014 build 2026-12-07b');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
@@ -2165,6 +2342,8 @@ function tourTick() {
 function startTour() {
   if (!onSpike() || tour) return;
   if (swapped) swapStrands();        // lineages are keyed to the coding strand
+  if (frameOverride !== null) { frameOverride = null; mode = 'busy'; run(seq, { quiet: true }); }
+  if (hlAtg || hlStop) { hlAtg = hlStop = false; clearHighlights(); updateFrameBtns(); }
 
   runId++;                       // stop any decoding cascade still in flight
   stopAuto();
