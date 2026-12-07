@@ -204,6 +204,18 @@
   .aa.hla { box-shadow: inset 0 0 0 0.1em var(--accent), 0 0 0 0.12em var(--accent); }
   .aa.hls { box-shadow: inset 0 0 0 0.1em var(--err), 0 0 0 0.12em var(--err); }
 
+  /* every ATG that reaches a stop, offered as a place to start reading */
+  .base.orf { background: rgba(124, 245, 196, 0.16); cursor: pointer; }
+  #dna .base.orf:hover { background: rgba(124, 245, 196, 0.42); }
+
+  #show-note {
+    margin: 0 0 10px;
+    font-size: 13px;
+    color: var(--accent);
+    transition: opacity 0.4s linear;
+  }
+  #show-note.fading { opacity: 0; }
+
   /* ---------- results stage ---------- */
   #results-stage {
     position: fixed; inset: 0;
@@ -358,7 +370,7 @@
   .msg.note { color: var(--muted); font-size: 12px; }
 
   #actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-  #reset, #swap, #tour-btn {
+  #reset, #swap, #tour-btn, #show-all {
     font: inherit;
     font-size: 14px;
     letter-spacing: 0.15em;
@@ -370,6 +382,7 @@
     padding: 0.6em 1.6em;
     cursor: pointer;
   }
+  #show-all:hover, #show-all:focus-visible,
   #reset:hover, #reset:focus-visible, #swap:hover, #swap:focus-visible,
   #tour-btn:hover, #tour-btn:focus-visible { background: var(--accent); color: var(--bg); outline: none; }
 
@@ -759,7 +772,9 @@
       <span id="t-keys">space pause &middot; &larr;&rarr; step &middot; &uarr;&darr; speed &middot; esc end</span>
     </div>
   </div>
+  <p id="show-note" hidden></p>
   <div id="actions">
+    <button id="show-all" type="button" aria-pressed="false">Show all</button>
     <button id="tour-btn" type="button" hidden>Light the Tree of Lineages</button>
     <button id="swap" type="button" hidden></button>
     <button id="reset" type="button">Reset</button>
@@ -818,13 +833,14 @@ const TEMPLATE_OF = { A: 'T', T: 'A', G: 'C', C: 'G' };
 const MRNA_OF     = { A: 'U', T: 'A', G: 'C', C: 'G' };   // from a template base
 const ANTICODON   = { A: 'U', U: 'A', G: 'C', C: 'G' };   // from an mRNA base
 
-function decode(seq, frame) {
+function decode(seq, frame, forceStart) {
   const n = seq.length;
   // frame null: start at the first ATG anywhere. frame 0/1/2: only an ATG that
   // sits in that frame will do, so the reading really is in the frame asked for.
   let start = -1;
-  if (frame == null) start = seq.indexOf('ATG');
-  else for (let i = frame; i + 3 <= n; i += 3) {
+  if (forceStart != null && forceStart >= 0 && forceStart + 3 <= n) start = forceStart;
+  else if (frame == null) start = seq.indexOf('ATG');
+  else if (frame != null) for (let i = frame; i + 3 <= n; i += 3) {
     if (seq[i] === 'A' && seq[i + 1] === 'T' && seq[i + 2] === 'G') { start = i; break; }
   }
   const out = { seq, start, end: 0, codons: [], terminated: false, canBegin: start >= 0, messages: [] };
@@ -1472,10 +1488,10 @@ function showFooter(messages) {
 async function run(input, opts = {}) {
   const token = ++runId;
   if (!opts.quiet) { swapped = false; frameOverride = null; }   // a new sequence starts plain
-  const r = decode(input, frameOverride);
-  // A different frame renumbers every codon, so a comparison against the reference
-  // would be lining up amino acids that do not correspond.
-  const shifted = frameOverride !== null && frameOverride !== naturalFrame(input);
+  const r = decode(input, frameOverride, orfStart);
+  // Reading from anywhere but the sequence's own first ATG renumbers every codon, so
+  // a comparison against the reference would line up amino acids that do not correspond.
+  const shifted = r.canBegin && r.start !== input.indexOf('ATG');
   cmp = (structure && !swapped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
 
   // verdict on the structure first, then the decoder's own warnings
@@ -1487,8 +1503,9 @@ async function run(input, opts = {}) {
     }
   }
   if (shifted) {
-    messages.push({ kind: 'note', text: 'Reading in frame ' + (frameOverride + 1)
-      + ' instead of frame ' + (naturalFrame(input) + 1) + '. Mutation marks are off while the frame is shifted.' });
+    messages.push({ kind: 'note', text: 'Reading from base ' + (r.start + 1) + ' (frame '
+      + (r.start % 3 + 1) + '), not the first ATG at base ' + (input.indexOf('ATG') + 1)
+      + '. Mutation marks are off while the reading is moved.' });
   }
   if (swapped) {
     messages.push({ kind: 'note', text: 'Showing the other strand: what you entered is now the template. '
@@ -1501,6 +1518,7 @@ async function run(input, opts = {}) {
   resultsStage.classList.toggle('instant', !!opts.flip || !!opts.quiet);   // a flip skips the pop-in animations
   buildResults(r);
   applyHighlights();
+  markOrfs();
   fitAll();
   if (structure && !opts.flip && !opts.quiet) openInfo(structure, cmp);
 
@@ -1685,6 +1703,10 @@ resetBtn.addEventListener('click', () => {
   stopTour(true);
   stopAuto();
   frameOverride = null;
+  orfStart = null;
+  showAll = false;
+  hideNote();
+  updateShowAllBtn();
   swapped = false;
   hlAtg = hlStop = false;
   clearHighlights();
@@ -1702,6 +1724,111 @@ resetBtn.addEventListener('click', () => {
   renderTyped(false);
   capture.focus({ preventScroll: true });
 });
+
+// ---------- show all: every reading that starts and terminates ----------
+const showAllBtn = $('show-all'), showNote = $('show-note');
+let showAll = false;
+let orfStart = null;          // an exact base to read from, chosen by clicking
+let noteTimer = 0;
+
+// One pass per frame, walking backwards so the nearest downstream stop is already
+// known. An ATG counts only if a stop follows it in its own frame.
+function findOrfs(s) {
+  const out = [];
+  for (let f = 0; f < 3; f++) {
+    const at = [];
+    for (let i = f; i + 3 <= s.length; i += 3) at.push(i);
+    let nextStop = -1;
+    for (let k = at.length - 1; k >= 0; k--) {
+      const i = at[k], c = s.slice(i, i + 3);
+      if (c === 'TAA' || c === 'TAG' || c === 'TGA') nextStop = i;
+      else if (c === 'ATG' && nextStop >= 0) {
+        out.push({ start: i, end: nextStop + 3, aa: (nextStop - i) / 3, frame: f });
+      }
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+function markOrfs() {
+  if (!showAll || !res) return;
+  for (const o of findOrfs(res.seq)) {
+    for (let m = 0; m < 3; m++) {
+      const el = dnaSpans[o.start + m];
+      if (!el) continue;
+      el.classList.add('orf');
+      el.dataset.orf = o.start;
+    }
+  }
+}
+
+function hideNote() {
+  clearTimeout(noteTimer);
+  showNote.hidden = true;
+  showNote.classList.remove('fading');
+}
+
+function flashNote(text) {
+  clearTimeout(noteTimer);
+  showNote.textContent = text;
+  showNote.hidden = false;
+  showNote.classList.remove('fading');
+  noteTimer = setTimeout(() => {
+    showNote.classList.add('fading');
+    noteTimer = setTimeout(() => { showNote.hidden = true; showNote.classList.remove('fading'); }, 450);
+  }, 11000);
+}
+
+function updateShowAllBtn() {
+  showAllBtn.setAttribute('aria-pressed', showAll ? 'true' : 'false');
+  showAllBtn.textContent = showAll ? 'Hide readings' : 'Show all';
+}
+
+function selectOrf(i) {
+  if (mode !== 'done') return;
+  stopTour(true);
+  orfStart = i;
+  frameOverride = i % 3;
+  hideNote();
+  mode = 'busy';
+  run(seq, { quiet: true, focus: showAllBtn });
+}
+
+function toggleShowAll() {
+  if (mode !== 'done' || !seq) return;
+  stopTour(true);
+  showAll = !showAll;
+  if (showAll) {
+    const orfs = findOrfs(seq);
+    if (!orfs.length) {
+      showAll = false;
+      updateShowAllBtn();
+      flashNote('No reading in this sequence both starts at ATG and reaches a stop codon.');
+      return;
+    }
+    orfStart = orfs[0].start;              // the first complete one, as the default
+    frameOverride = orfs[0].start % 3;
+    flashNote(orfs.length + (orfs.length === 1 ? ' reading starts' : ' readings start')
+      + ' at an ATG and reach a stop. Showing the first, from base ' + (orfs[0].start + 1)
+      + '. Click any green ATG in the coding strand to read from there instead.');
+  } else {
+    orfStart = null;
+    frameOverride = null;
+    hideNote();
+  }
+  updateShowAllBtn();
+  mode = 'busy';
+  run(seq, { quiet: true, focus: showAllBtn });
+}
+
+showAllBtn.addEventListener('click', toggleShowAll);
+dnaQ.el.addEventListener('click', e => {
+  if (!showAll) return;
+  const el = e.target.closest('.base.orf');
+  if (!el || el.dataset.orf === undefined) return;
+  selectOrf(+el.dataset.orf);
+});
+// ---------- end show all ----------
 
 // ---------- reading frames and codon highlighting ----------
 const frameBtns = [...document.querySelectorAll('.fbtn')];
@@ -1733,6 +1860,7 @@ function setFrame(f) {
   if (f === activeFrame() && frameOverride !== null) return;
   stopTour(true);
   frameOverride = f;
+  orfStart = null;
   mode = 'busy';
   run(seq, { quiet: true, focus: frameBtns[f] });
 }
@@ -1930,7 +2058,7 @@ wrapBtn.addEventListener('click', () => setWrap(!wrapMode));
 // ---------- end wrap ----------
 
 // ---------- Tree of Lineages ----------
-console.log('Tree of Lineages \u2014 build 2026-12-07b');
+console.log('Tree of Lineages \u2014 build 2026-12-07c');
 // cool_things_slim.json: one entry per observed spike lineage, indexed 1..n.
 // Each entry carries the amino-acid notation (S_aa_definition), the nucleotide
 // notation, and per-mutation {pos, norm, res, from, to}. `norm` is the 0-based
@@ -2342,7 +2470,11 @@ function tourTick() {
 function startTour() {
   if (!onSpike() || tour) return;
   if (swapped) swapStrands();        // lineages are keyed to the coding strand
-  if (frameOverride !== null) { frameOverride = null; mode = 'busy'; run(seq, { quiet: true }); }
+  if (frameOverride !== null || orfStart !== null || showAll) {
+    frameOverride = null; orfStart = null; showAll = false;
+    hideNote(); updateShowAllBtn();
+    mode = 'busy'; run(seq, { quiet: true });
+  }
   if (hlAtg || hlStop) { hlAtg = hlStop = false; clearHighlights(); updateFrameBtns(); }
 
   runId++;                       // stop any decoding cascade still in flight
