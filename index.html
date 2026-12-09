@@ -852,6 +852,21 @@
   }
   .box.small-type .cod, .box.small-type .aa { transition: transform 0.12s ease-out; }
   /* ---------- end control bar ---------- */
+
+  /* ---------- sequence-kind tags ---------- */
+  /* Flat colour only: the tag has to read at a glance on the card grid and again in
+     the bar once the sequence is loaded, so the two places use the same three colours. */
+  .tag {
+    display: inline-block; font-size: 10px; letter-spacing: 0.14em;
+    text-transform: uppercase; padding: 1px 5px; border-radius: 3px;
+    border: 1px solid currentColor; line-height: 1.5; white-space: nowrap;
+  }
+  .s-card .tag { margin-left: 8px; }
+  .tag-cds { color: var(--accent); }
+  .tag-gen { color: var(--warn); }
+  .tag-nc  { color: var(--C); }
+  #bar .tag { cursor: help; flex: 0 0 auto; }
+  /* ---------- end sequence-kind tags ---------- */
 </style>
 </head>
 <body>
@@ -874,6 +889,7 @@
 </main>
 
 <header id="bar" hidden>
+  <div class="grp"><span id="kindnow" class="tag tag-cds">CDS only</span></div>
   <div class="grp"><span class="lbl">frame</span><button class="fbtn" type="button" data-frame="0" aria-pressed="true" title="Read in frame 1">1</button><button class="fbtn" type="button" data-frame="1" aria-pressed="false" title="Read in frame 2">2</button><button class="fbtn" type="button" data-frame="2" aria-pressed="false" title="Read in frame 3">3</button></div>
   <div class="grp"><span class="lbl">mark</span><button class="hbtn" type="button" id="hl-atg" aria-pressed="false" title="Highlight every ATG in this frame">ATG</button><button class="hbtn" type="button" id="hl-stop" aria-pressed="false" title="Highlight every stop codon in this frame">Stop</button></div>
   <div class="grp"><span class="lbl">dna zoom</span><button class="zbtn" type="button" data-zoom="1" aria-pressed="true" title="Shrink everything to fit">fit</button><button class="zbtn" type="button" data-zoom="2" aria-pressed="false" title="Twice the fitted size">2&times;</button><button class="zbtn" type="button" data-zoom="4" aria-pressed="false" title="Four times the fitted size">4&times;</button><button class="zbtn" type="button" data-zoom="8" aria-pressed="false" title="Eight times the fitted size">8&times;</button></div>
@@ -1343,6 +1359,7 @@ const cards = STRUCTURES.map((s, i) => {
   b.append(mk('div', 'n', s.name),
            mk('div', 'g', s.gene + ' · ' + s.organism),
            mk('div', 'l', s.length_bp.toLocaleString() + ' bases'));
+  b.querySelector('.l').append(makeTag(kindOf(s)));
   b.addEventListener('click', () => { if (mode === 'input') startAuto(STRUCTURES[i]); });
   sGrid.append(b);
   return b;
@@ -1636,6 +1653,7 @@ function showFooter(messages) {
   updateDirLabels();
   updateSpliceBtn();
   updateShowAllBtn();
+  updateKindTag();
   footer.hidden = false;
   syncReserve();
 }
@@ -1655,7 +1673,7 @@ async function run(input, opts = {}) {
   const messages = [];
   if (puzzle) {
     messages.push(solved
-      ? { kind: 'ok', text: 'Insulin codes. Strand, direction and frame are right.' }
+      ? { kind: 'ok', text: 'You found the frame and orientation of the insulin gene!' }
       : { kind: 'error', text: 'Insulin did not code. Check strand, direction and frame.' });
   }
   if (cmp) {
@@ -1905,6 +1923,45 @@ resetBtn.addEventListener('click', () => {
   capture.focus({ preventScroll: true });
 });
 
+// ---------- what kind of sequence is this ----------
+// The reader assumes a coding sequence. Anything else still renders, but it will not
+// give one clean chain, so the kind is named on the card before a student clicks it
+// and again in the bar once it is loaded.
+// a function, not a const: the card grid is built earlier in the page than this
+// chunk lands, and a const would still be in its temporal dead zone by then
+function kindHelp(code) {
+  return ({
+    cds: 'Coding sequence: ATG through to the stop codon, introns already removed. '
+       + 'This is what the reader expects.',
+    gen: 'Genomic DNA: straight from the chromosome, introns still in it. '
+       + 'The reading will stop early.',
+    nc:  'Non-coding gene: transcribed into RNA that is never translated. '
+       + 'There is no protein to find.'
+  })[code];
+}function kindOf(s) {
+  const k = (s && s.kind || '').toLowerCase();
+  if (k.includes('genomic')) return 'gen';
+  if (k.includes('non-coding') || k.includes('rrna') || k.includes('trna')) return 'nc';
+  return 'cds';
+}
+function kindLabel(code) {
+  return code === 'gen' ? 'genomic' : code === 'nc' ? 'non-coding' : 'CDS';
+}
+function makeTag(code) {
+  const t = mk('span', 'tag tag-' + code, kindLabel(code));
+  t.title = kindHelp(code);
+  return t;
+}
+function updateKindTag() {
+  const el = $('kindnow');
+  if (!el) return;
+  const code = structure ? kindOf(structure) : 'cds';
+  el.className = 'tag tag-' + code;
+  el.textContent = structure ? kindLabel(code) : 'CDS only';
+  el.title = structure ? kindHelp(code)
+    : kindHelp("cds") + ' Paste anything else and the reading will break up.';
+}
+// ---------- end sequence kind ----------
 // ---------- control bar ----------
 const bar = $('bar'), hoverChk = $('hoverzoom');
 const HOVER_PT = 11;          // below this the glyphs are too small to read unaided
