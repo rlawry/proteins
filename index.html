@@ -836,21 +836,7 @@
     display: inline-flex; align-items: center; justify-content: center;
   }
   #bar #flip-dir svg { width: 14px; height: 14px; }
-  #bar label.chk {
-    display: flex; align-items: center; gap: 5px;
-    color: var(--muted); cursor: pointer; white-space: nowrap;
-  }
-  #bar label.chk:hover { color: var(--accent); }
-  #bar input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
 
-  /* hover to read: only offered where the type is already too small to pick out */
-  .box.small-type .cod:hover, .box.small-type .aa:hover {
-    transform: scale(3.2);
-    transform-origin: center bottom;
-    position: relative;
-    z-index: 9;
-  }
-  .box.small-type .cod, .box.small-type .aa { transition: transform 0.12s ease-out; }
   /* ---------- end control bar ---------- */
 
   /* ---------- sequence-kind tags ---------- */
@@ -867,10 +853,69 @@
   .tag-nc  { color: var(--C); }
   #bar .tag { cursor: help; flex: 0 0 auto; }
   /* ---------- end sequence-kind tags ---------- */
+  .probing > :nth-child(n + 401) { display: none !important; }
+
+  /* ---------- help guide ---------- */
+  #guide-btn {
+    position: fixed; top: 5px; right: 10px; z-index: 7;
+    width: 24px; height: 24px; padding: 0; box-sizing: border-box;
+    font: inherit; font-size: 14px; line-height: 1;
+    color: var(--muted); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 50%;
+    cursor: pointer;
+  }
+  #guide-btn:hover, #guide-btn:focus-visible, #guide-btn[aria-expanded="true"] {
+    color: var(--accent); border-color: var(--accent); outline: none;
+  }
+  #bar { padding-right: 44px; }
+  #guide {
+    position: fixed; inset: 0; z-index: 21;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; box-sizing: border-box;
+    background: rgba(7, 11, 16, 0.72);
+  }
+  #guide .card {
+    width: min(720px, 100%); max-height: 94vh; overflow: auto;
+    box-sizing: border-box; padding: 14px 30px 16px;
+    background: #0d141c; border: 1px solid #2b3848; border-radius: 10px;
+    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+    font-size: 13.5px; line-height: 1.5;
+  }
+  #guide .top { display: flex; align-items: center; justify-content: space-between; }
+  #guide .x {
+    font: inherit; font-size: 22px; line-height: 1; padding: 0 4px;
+    color: var(--muted); background: none; border: 0; cursor: pointer;
+  }
+  #guide .x:hover, #guide .x:focus-visible { color: var(--accent); outline: none; }
+  #guide .eyebrow { font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+  #guide h3 { margin: 2px 0 8px; font-size: 23px; line-height: 1.25; font-weight: normal; }
+  #guide .lead { margin: 0 0 6px; color: var(--fg); }
+  #guide .sec { margin: 13px 0 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--line); }
+  #guide .sec.nm { border-left-color: var(--accent); }
+  #guide .sec.nc { border-left-color: var(--warn); }
+  #guide h4 { margin: 0 0 6px; font-size: 17px; font-weight: normal; line-height: 1.3; }
+  #guide .nm h4 { color: var(--accent); }
+  #guide .nc h4 { color: var(--warn); }
+  #guide p { margin: 0 0 8px; color: var(--fg); }
+  #guide dl.codes { margin: 10px 0 0; display: grid; grid-template-columns: 3.4em 1fr; gap: 6px 10px; }
+  #guide dl.codes dt, #guide dl.codes dd { margin: 0; }
+  #guide dt.k-ng, #guide dd.k-ng { color: var(--warn); }
+  #guide dt.k-nr, #guide dd.k-nr { color: var(--C); }
+  #guide dl.codes dt { font-weight: bold; }
+  #guide ol { margin: 0; padding-left: 1.9em; }
+  #guide li { margin: 0 0 4px; padding-left: 4px; }
+  #guide kbd {
+    font: inherit; font-size: 13px; padding: 1px 7px; border-radius: 4px;
+    border: 1px solid #3a4a5e; background: #131c27; color: var(--fg);
+  }
+  #guide a { color: var(--accent); text-decoration: underline; }
+  #guide a:hover, #guide a:focus-visible { color: var(--fg); outline: none; }
+  /* ---------- end help guide ---------- */
 </style>
 </head>
 <body>
 
+<button id="guide-btn" type="button" aria-label="What can I paste?" title="What can I paste?" aria-haspopup="dialog" aria-expanded="false">?</button>
 <main id="entry-stage">
   <div id="crawl-stage" hidden aria-hidden="true"><div id="crawl"></div></div>
   <div id="entry">
@@ -889,12 +934,10 @@
 </main>
 
 <header id="bar" hidden>
-  <div class="grp"><span id="kindnow" class="tag tag-cds">CDS only</span></div>
   <div class="grp"><span class="lbl">frame</span><button class="fbtn" type="button" data-frame="0" aria-pressed="true" title="Read in frame 1">1</button><button class="fbtn" type="button" data-frame="1" aria-pressed="false" title="Read in frame 2">2</button><button class="fbtn" type="button" data-frame="2" aria-pressed="false" title="Read in frame 3">3</button></div>
   <div class="grp"><span class="lbl">mark</span><button class="hbtn" type="button" id="hl-atg" aria-pressed="false" title="Highlight every ATG in this frame">ATG</button><button class="hbtn" type="button" id="hl-stop" aria-pressed="false" title="Highlight every stop codon in this frame">Stop</button></div>
   <div class="grp"><span class="lbl">dna zoom</span><button class="zbtn" type="button" data-zoom="1" aria-pressed="true" title="Shrink everything to fit">fit</button><button class="zbtn" type="button" data-zoom="2" aria-pressed="false" title="Twice the fitted size">2&times;</button><button class="zbtn" type="button" data-zoom="4" aria-pressed="false" title="Four times the fitted size">4&times;</button><button class="zbtn" type="button" data-zoom="8" aria-pressed="false" title="Eight times the fitted size">8&times;</button></div>
   <div class="grp"><span class="lbl">strand</span><button id="strand-swap" type="button" aria-pressed="false">⇄</button><button id="flip-dir" type="button" aria-pressed="false" aria-label="Reverse the reading direction"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.72 11.68A6.5 6.5 0 0 1 14.60 5.40"/><path d="M16.28 8.32A6.5 6.5 0 0 1 5.40 14.60"/><polygon points="16.29,7.10 12.55,6.18 15.37,3.35"/><polygon points="3.71,12.90 7.45,13.82 4.63,16.65"/></svg></button></div>
-  <div class="grp"><label class="chk"><input type="checkbox" id="hoverzoom">hover to read</label></div>
 </header>
 <div id="results-stage" hidden>
   <section class="quad" id="q-dna">
@@ -949,6 +992,46 @@
 
 <div id="tip" role="tooltip" hidden></div>
 
+<div id="guide" role="dialog" aria-modal="true" aria-labelledby="guide-title" hidden>
+  <div class="card">
+    <div class="top"><div class="eyebrow">Help</div><button class="x" type="button" aria-label="Close">&times;</button></div>
+    <h3 id="guide-title">Are you pasting something from the internet?</h3>
+    <p class="lead">Paste DNA letters (A, T, G and C), not mRNA letters, so no U. A FASTA file from NCBI works as it is, header line and all. You can also type the letters yourself. Press Enter to read it.</p>
+
+    <section class="sec nm">
+      <h4>Use NM_ records</h4>
+      <p>NM_ means messenger RNA, but NCBI writes it in DNA letters, so it will work with this program. The introns are removed and the code is already processed for a complete protein. NM_004006 (dystrophin) gives 3,685 amino acids.</p>
+    </section>
+
+    <section class="sec nc">
+      <h4>If you use NC_ records, expect a broken chain</h4>
+      <p>NC_ means a stretch of chromosome, with the introns still in it. A cell cuts them out first. This reader can't, so the chain breaks off early.</p>
+      <dl class="codes">
+        <dt class="k-ng">NG_</dt><dd class="k-ng">One gene cut out of its chromosome. The introns are still in, so it breaks the same way.</dd>
+        <dt class="k-nr">NR_</dt><dd class="k-nr">A gene for RNA that never becomes protein, so there is nothing to read.</dd>
+      </dl>
+    </section>
+
+    <section class="sec">
+      <h4>What the tags on the sample cards mean</h4>
+      <p>CDS stands for coding sequence. It starts at an ATG and ends at a stop codon (TAA, TAG or TGA), with no introns in between. Genomic means the introns are still in. Non-coding means the RNA is never made into protein.</p>
+    </section>
+
+    <section class="sec">
+      <h4>Getting an NM_ file</h4>
+      <ol>
+        <li>Search the gene at <a href="https://www.ncbi.nlm.nih.gov/gene" target="_blank" rel="noopener noreferrer">ncbi.nlm.nih.gov/gene</a>.</li>
+        <li>Under NCBI Reference Sequences, click the NM_ link.</li>
+        <li>Choose Send to, then File, then FASTA.</li>
+      </ol>
+    </section>
+
+    <section class="sec">
+      <h4>Samples</h4>
+      <p>To open the sample cards, close this and press <kbd>Shift</kbd> + <kbd>7</kbd> (the &amp; key).</p>
+    </section>
+  </div>
+</div>
 <div id="info" role="dialog" aria-modal="true" aria-labelledby="info-title" hidden>
   <div class="card">
     <div class="eyebrow">Pre-made structure</div>
@@ -1401,6 +1484,14 @@ function gridKey(e) {
   return false;
 }
 
+capture.addEventListener('paste', e => {
+  const t = e.clipboardData && e.clipboardData.getData('text');
+  if (mode !== 'input' || !t || !t.includes('>')) return;
+  e.preventDefault();
+  capture.value = t.replace(/^[ \t]*>.*$/gm, '').replace(/[\r\n]+/g, '');
+  capture.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
 capture.addEventListener('input', () => {
   const raw = capture.value;
   capture.value = '';
@@ -1490,8 +1581,29 @@ function closeInfo() {
 
 // ---------- font fitting ----------
 const MIN_PT = 2, MAX_PT = 24;
+const FAST_N = 1500, PROBE_N = 400;
+function fastFit(q) {
+  const { box, el } = q;
+  const n = el.children.length;
+  const W = box.clientWidth, H = box.clientHeight;
+  const REF = 8;                                    // pt, where the sample is measured
+  el.classList.add('probing');                      // hides every child past PROBE_N
+  el.style.fontSize = REF + 'pt';
+  const sample = el.offsetHeight;
+  el.classList.remove('probing');
+  const needAtRef = sample * (n / PROBE_N);         // height the whole thing needs at REF
+  let pt = REF * Math.sqrt(H / needAtRef) * 0.93;   // area scales with pt squared
+  pt = Math.max(MIN_PT, Math.min(MAX_PT, pt));
+  q.fitPt = pt;
+  el.style.fontSize = pt + 'pt';
+}
 function fit(q) {
   const { box, el } = q;
+  if (el.children.length > FAST_N) {
+    const key = box.clientWidth + 'x' + box.clientHeight + ':' + el.children.length;
+    if (q.fitKey !== key || !q.fitPt) { fastFit(q); q.fitKey = key; }
+    return;
+  }
   const fits = pt => {
     el.style.fontSize = pt + 'pt';
     return box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth;
@@ -1527,7 +1639,7 @@ function baseSpan(ch, extra) {
 
 function buildResults(r) {
   res = r;
-  quads.forEach(q => q.el.replaceChildren());
+  quads.forEach(q => { q.el.replaceChildren(); q.fitKey = null; });
   dnaSpans = []; tmplSpans = []; rnaSpans = []; trnaSpans = []; chips = [];
 
   // Edits relative to a pre-made structure: typed bases that are new or changed, and
@@ -1653,7 +1765,6 @@ function showFooter(messages) {
   updateDirLabels();
   updateSpliceBtn();
   updateShowAllBtn();
-  updateKindTag();
   footer.hidden = false;
   syncReserve();
 }
@@ -1665,6 +1776,8 @@ async function run(input, opts = {}) {
   // Reading from anywhere but the sequence's own first ATG renumbers every codon, so
   // a comparison against the reference would line up amino acids that do not correspond.
   const shifted = r.canBegin && r.start !== input.indexOf('ATG');
+  const big = r.canBegin && input.length > 6000;   // too long for the cascade
+  if (big) opts = Object.assign({}, opts, { quiet: true });
   const puzzle = structure && structure.puzzle;
   const solved = !!puzzle && r.canBegin && input.substr(r.start, puzzle.length) === puzzle;
   cmp = (structure && !puzzle && !structure.introns && !spliced && !swapped && !flipped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
@@ -1925,20 +2038,8 @@ resetBtn.addEventListener('click', () => {
 
 // ---------- what kind of sequence is this ----------
 // The reader assumes a coding sequence. Anything else still renders, but it will not
-// give one clean chain, so the kind is named on the card before a student clicks it
-// and again in the bar once it is loaded.
-// a function, not a const: the card grid is built earlier in the page than this
-// chunk lands, and a const would still be in its temporal dead zone by then
-function kindHelp(code) {
-  return ({
-    cds: 'Coding sequence: ATG through to the stop codon, introns already removed. '
-       + 'This is what the reader expects.',
-    gen: 'Genomic DNA: straight from the chromosome, introns still in it. '
-       + 'The reading will stop early.',
-    nc:  'Non-coding gene: transcribed into RNA that is never translated. '
-       + 'There is no protein to find.'
-  })[code];
-}function kindOf(s) {
+// give one clean chain, so the kind is named on the card before a student clicks it.
+function kindOf(s) {
   const k = (s && s.kind || '').toLowerCase();
   if (k.includes('genomic')) return 'gen';
   if (k.includes('non-coding') || k.includes('rrna') || k.includes('trna')) return 'nc';
@@ -1949,32 +2050,11 @@ function kindLabel(code) {
 }
 function makeTag(code) {
   const t = mk('span', 'tag tag-' + code, kindLabel(code));
-  t.title = kindHelp(code);
   return t;
-}
-function updateKindTag() {
-  const el = $('kindnow');
-  if (!el) return;
-  const code = structure ? kindOf(structure) : 'cds';
-  el.className = 'tag tag-' + code;
-  el.textContent = structure ? kindLabel(code) : 'CDS only';
-  el.title = structure ? kindHelp(code)
-    : kindHelp("cds") + ' Paste anything else and the reading will break up.';
 }
 // ---------- end sequence kind ----------
 // ---------- control bar ----------
-const bar = $('bar'), hoverChk = $('hoverzoom');
-const HOVER_PT = 11;          // below this the glyphs are too small to read unaided
-
-// Hover-to-read is only wired up where it earns its place. Above the threshold the
-// text is already legible and a growing codon would just be in the way.
-function markSmallType() {
-  for (const q of quads) {
-    const px = parseFloat(getComputedStyle(q.el).fontSize) || 99;
-    q.box.classList.toggle('small-type', hoverChk.checked && px < HOVER_PT);
-  }
-}
-hoverChk.addEventListener('change', markSmallType);
+const bar = $('bar');
 // ---------- end control bar ----------
 // The footer floats over the stage, so the stage must stop above it. The footer's
 // height changes with the viewport (the buttons wrap) and with how many messages are
@@ -2150,7 +2230,6 @@ function applyZoom() {
     const base = q.fitPt || MIN_PT;
     q.el.style.fontSize = Math.min(ZOOM_MAX_PT, base * zoom) + 'pt';
   }
-  if (typeof markSmallType === 'function') markSmallType();
 }
 
 function updateZoomBtns() {
@@ -3030,6 +3109,39 @@ document.addEventListener('keydown', e => {
 }, true);
 // ---------- end Tree of Lineages ----------
 
+
+
+// ---------- help guide ----------
+const guideEl = $('guide'), guideBtn = $('guide-btn');
+function openGuide() {
+  guideEl.hidden = false;
+  guideBtn.setAttribute('aria-expanded', 'true');
+  guideEl.querySelector('.card').scrollTop = 0;
+}
+function closeGuide() {
+  guideEl.hidden = true;
+  guideBtn.setAttribute('aria-expanded', 'false');
+}
+const toggleGuide = () => (guideEl.hidden ? openGuide() : closeGuide());
+guideBtn.addEventListener('click', e => { e.stopPropagation(); toggleGuide(); });
+guideEl.addEventListener('click', e => { if (!e.target.closest('.card') || e.target.closest('.x')) closeGuide(); });
+// While it is open the guide owns the keyboard: Enter must not submit what is behind
+// it, and letters must not be typed into the sequence.
+document.addEventListener('keydown', e => {
+  if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); e.stopPropagation(); toggleGuide(); return;
+  }
+  if (guideEl.hidden) return;
+  const card = guideEl.querySelector('.card');
+  if (e.key === 'Escape') closeGuide();
+  else if (e.key === 'ArrowDown') card.scrollBy(0, 40);
+  else if (e.key === 'ArrowUp') card.scrollBy(0, -40);
+  else if (e.key === 'PageDown') card.scrollBy(0, card.clientHeight * 0.9);
+  else if (e.key === 'PageUp') card.scrollBy(0, -card.clientHeight * 0.9);
+  else if (e.key === 'Tab') return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+// ---------- end help guide ----------
 
 renderTyped(false);
 capture.focus({ preventScroll: true });
