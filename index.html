@@ -896,6 +896,8 @@
   #guide h4 { margin: 0 0 6px; font-size: 17px; font-weight: normal; line-height: 1.3; }
   #guide .nm h4 { color: var(--accent); }
   #guide .nc h4 { color: var(--warn); }
+  #guide .sec.sm { border-left-color: var(--C); }
+  #guide .sm h4 { color: var(--C); }
   #guide p { margin: 0 0 8px; color: var(--fg); }
   #guide dl.codes { margin: 10px 0 0; display: grid; grid-template-columns: 3.4em 1fr; gap: 6px 10px; }
   #guide dl.codes dt, #guide dl.codes dd { margin: 0; }
@@ -911,6 +913,45 @@
   #guide a { color: var(--accent); text-decoration: underline; }
   #guide a:hover, #guide a:focus-visible { color: var(--fg); outline: none; }
   /* ---------- end help guide ---------- */
+
+  /* ---------- highlight and edit ---------- */
+  #q-edit {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+    margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line);
+    font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+  }
+  #q-edit .lbl { margin-right: 2px; }
+  #q-edit input {
+    width: 6.5ch; box-sizing: content-box;
+    font: inherit; font-size: 12px; letter-spacing: 0.04em; text-transform: none;
+    color: var(--fg); background: transparent;
+    border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px;
+  }
+  #q-edit input:focus { border-color: var(--accent); outline: none; }
+  #q-edit .ebtn {
+    font: inherit; font-size: 11px; line-height: 1; letter-spacing: 0.12em;
+    padding: 5px 8px; border-radius: 4px; cursor: pointer;
+    color: var(--muted); background: transparent; border: 1px solid var(--line);
+  }
+  #q-edit .ebtn:hover, #q-edit .ebtn:focus-visible { color: var(--accent); outline: none; }
+  #q-edit .ebtn[aria-pressed="true"] { color: var(--mut); border-color: var(--mut); }
+  #q-edit #ed-run { margin-left: auto; }
+  #q-edit .ebtn[hidden] { display: none; }
+  #q-edit #ed-run.ready { color: #000; background: var(--accent); border-color: var(--accent); }
+  #results-stage.swapping #q-edit { visibility: hidden; }
+
+  #dna { user-select: none; -webkit-user-select: none; touch-action: none; }
+  #dna .base { cursor: text; }
+  #dna .base.sel { background: rgba(120, 190, 255, 0.32); }
+  #dna .base.sel.alt { background: rgba(120, 190, 255, 0.45); }
+  #dna .base.pend { color: #000; background: var(--mut); }
+  #dna .base.pend-del { opacity: 0.3; text-decoration: line-through var(--mut); text-decoration-thickness: 0.12em; }
+  #dna .base.cur { box-shadow: inset 0 -0.16em 0 var(--fg); }
+  #dna .ins { color: #000; background: var(--mut); }
+  #dna .ins.open { border-right: 0.12em solid var(--fg); animation: caret 1s steps(1) infinite; }
+  #dna .ins.open:empty { display: inline-block; width: 0; height: 1em; vertical-align: text-bottom; background: none; }
+  @keyframes caret { 50% { border-right-color: transparent; } }
+  /* ---------- end highlight and edit ---------- */
 </style>
 </head>
 <body>
@@ -943,6 +984,16 @@
   <section class="quad" id="q-dna">
     <h2>Coding DNA &middot; <span id="dir-coding">5'&rarr;3'</span></h2>
     <div class="box" id="dna-box"><div class="seq" id="dna"></div></div>
+    <div id="q-edit">
+      <span class="lbl">highlight</span>
+      <input id="sel-a" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Start position">
+      <span class="lbl">to</span>
+      <input id="sel-b" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="End position">
+      <button class="ebtn" id="ed-del" type="button" title="Delete the highlighted bases">DEL</button>
+      <button class="ebtn" id="ed-ins" type="button" aria-pressed="false" title="Insert after the first highlighted base">INS</button>
+      <button class="ebtn" id="ed-run" type="button" title="Read the edited sequence">RUN</button>
+      <button class="ebtn" id="ed-undo" type="button" title="Go back to the sequence before the last RUN" hidden>UNDO</button>
+    </div>
   </section>
   <section class="quad" id="q-tmpl">
     <h2>Template DNA &middot; <span id="dir-template">3'&rarr;5'</span></h2>
@@ -996,7 +1047,7 @@
   <div class="card">
     <div class="top"><div class="eyebrow">Help</div><button class="x" type="button" aria-label="Close">&times;</button></div>
     <h3 id="guide-title">Are you pasting something from the internet?</h3>
-    <p class="lead">Paste DNA letters (A, T, G and C), not mRNA letters, so no U. A FASTA file from NCBI works as it is, header line and all. You can also type the letters yourself. Press Enter to read it.</p>
+    <p class="lead">Paste DNA letters (A, T, G and C), not mRNA letters, so no U (Uracil). FASTA files from NCBI work as they are, header line and all. You can also type the letters yourself.</p>
 
     <section class="sec nm">
       <h4>Use NM_ records</h4>
@@ -1013,11 +1064,6 @@
     </section>
 
     <section class="sec">
-      <h4>What the tags on the sample cards mean</h4>
-      <p>CDS stands for coding sequence. It starts at an ATG and ends at a stop codon (TAA, TAG or TGA), with no introns in between. Genomic means the introns are still in. Non-coding means the RNA is never made into protein.</p>
-    </section>
-
-    <section class="sec">
       <h4>Getting an NM_ file</h4>
       <ol>
         <li>Search the gene at <a href="https://www.ncbi.nlm.nih.gov/gene" target="_blank" rel="noopener noreferrer">ncbi.nlm.nih.gov/gene</a>.</li>
@@ -1026,9 +1072,14 @@
       </ol>
     </section>
 
-    <section class="sec">
+    <section class="sec sm">
       <h4>Samples</h4>
       <p>To open the sample cards, close this and press <kbd>Shift</kbd> + <kbd>7</kbd> (the &amp; key).</p>
+    </section>
+
+    <section class="sec sm">
+      <h4>What the tags on the sample cards mean</h4>
+      <p>CDS stands for coding sequence. It starts at an ATG and ends at a stop codon (TAA, TAG or TGA), with no introns in between. Genomic means the introns are still in. Non-coding means the RNA is never made into protein.</p>
     </section>
   </div>
 </div>
@@ -1771,7 +1822,7 @@ function showFooter(messages) {
 
 async function run(input, opts = {}) {
   const token = ++runId;
-  if (!opts.quiet) { swapped = false; frameOverride = null; }   // a new sequence starts plain
+  if (!opts.quiet && !opts.edit) { swapped = false; frameOverride = null; }   // a new sequence starts plain
   const r = decode(input, frameOverride, orfStart);
   // Reading from anywhere but the sequence's own first ATG renumbers every codon, so
   // a comparison against the reference would line up amino acids that do not correspond.
@@ -1780,7 +1831,8 @@ async function run(input, opts = {}) {
   if (big) opts = Object.assign({}, opts, { quiet: true });
   const puzzle = structure && structure.puzzle;
   const solved = !!puzzle && r.canBegin && input.substr(r.start, puzzle.length) === puzzle;
-  cmp = (structure && !puzzle && !structure.introns && !spliced && !swapped && !flipped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
+  cmp = (editRef !== null && !shifted) ? analyze(editRef, input, structure && structure.kind)
+    : (structure && !puzzle && !structure.introns && !spliced && !swapped && !flipped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
 
   // verdict on the structure first, then the decoder's own warnings
   const messages = [];
@@ -1808,7 +1860,7 @@ async function run(input, opts = {}) {
   }
   if (swapped || flipped) {
     messages.push({ kind: 'note', text: 'Showing ' + strandWording()
-      + '. Mutation marks are off while this is on, and the lineage tour puts it back first.' });
+      + (cmp ? '.' : '. Mutation marks are off while this is on, and the lineage tour puts it back first.') });
   }
   // the intron line already says why the reading stops; the parser's generic
   // warnings only restate it in alarming words
@@ -1821,10 +1873,11 @@ async function run(input, opts = {}) {
   bar.hidden = false;
   resultsStage.classList.toggle('instant', !!opts.flip || !!opts.quiet);   // a flip skips the pop-in animations
   buildResults(r);
+  editAfterBuild();
   applyHighlights();
   markOrfs();
   fitAll();
-  if (structure && !opts.flip && !opts.quiet) openInfo(structure, cmp);
+  if (structure && !opts.flip && !opts.quiet && !opts.edit) openInfo(structure, cmp);
 
   if (!r.canBegin) {
     showFooter(messages);
@@ -1839,6 +1892,7 @@ async function run(input, opts = {}) {
     showFooter(messages);
     mode = 'done';
     (opts.focus || strandBtn).focus();
+    if (opts.prev) flashDifference(opts.prev);
     return;
   }
 
@@ -1857,7 +1911,7 @@ async function run(input, opts = {}) {
 
   showFooter(messages);
   mode = 'done';
-  if (!infoOpen) resetBtn.focus();
+  if (!infoOpen) (opts.focus || resetBtn).focus();
 }
 
 // ---------- hover: amino acid -> tRNA -> mRNA -> DNA ----------
@@ -1960,6 +2014,8 @@ function flashDifference(prevSeq) {
     }
   });
 
+  if (bases.length > 1200) bases.length = 1200;   // a frameshift on a long gene: the first 300 codons say it
+  if (aas.length > 300) aas.length = 300;
   if (reduce) {                          // no blinking: hold a plain highlight for a moment
     const all = bases.concat(aas);
     all.forEach(el => el.classList.add('diff-flash'));
@@ -1989,7 +2045,7 @@ swapBtn.addEventListener('click', () => {
   runId++;
   stopAuto();
   clearHighlight();
-  structure = other;
+  structure = other; editRef = null;
   seq = other.sequence;
   origin = new Array(seq.length).fill(0);
   mode = 'busy';
@@ -1999,6 +2055,7 @@ swapBtn.addEventListener('click', () => {
 // ---------- reset ----------
 resetBtn.addEventListener('click', () => {
   runId++;
+  editRef = null;
   seq = '';
   origin = [];
   res = null;
@@ -2113,7 +2170,7 @@ function updateSpliceBtn() {
 }
 function rebuildSpliced() {
   if (!structure || !structure.introns) return Promise.resolve();
-  spliced = !spliced;
+  spliced = !spliced; editRef = null;
   swapped = false; flipped = false;          // splice coordinates belong to the plain strand
   frameOverride = null; orfStart = null; showAll = false;
   hlAtg = hlStop = false;
@@ -2190,7 +2247,7 @@ function flipDirection() {
   const boxes = [dnaQ.box, tmplQ.box];
   boxes.forEach(b => b.classList.add('flipping'));
   setTimeout(() => {
-    flipped = !flipped;
+    flipped = !flipped; editRef = null;
     seq = reverseOf(seq);
     origin = origin.slice().reverse();
     mode = 'busy';
@@ -2485,7 +2542,7 @@ function swapStrands() {
   a.classList.add('slide-right');
   c.classList.add('slide-left');
   setTimeout(() => {
-    swapped = !swapped;
+    swapped = !swapped; editRef = null;
     seq = complementOf(seq);      // base for base; the order does not change
     mode = 'busy';
     run(seq, { quiet: true });    // rebuilds everything, no decoding cascade
@@ -3142,6 +3199,274 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 }, true);
 // ---------- end help guide ----------
+
+
+// ---------- highlight and edit ----------
+const selA = $('sel-a'), selB = $('sel-b');
+const delBtn = $('ed-del'), insBtn = $('ed-ins'), runBtn = $('ed-run'), undoBtn = $('ed-undo');
+let history = [];            // what each RUN replaced, newest last
+let editRef = null;          // the sequence before the first RUN, for the comparison
+let sel = null;              // { a, b } display indices, inclusive
+let cursor = 0;              // next base to type over
+let insMode = false;
+let subs = new Map(), dels = new Set(), inserts = new Map();   // staged, not yet RUN
+let idxOf = new Map();       // span -> display index
+let insEl = new Map();       // display index -> the span holding bases inserted after it
+let paintedSel = null;
+
+const nBases = () => dnaSpans.length;
+const rawPos = i => (flipped ? nBases() - i : i + 1);        // display index -> typed position
+const dispIdx = p => (flipped ? nBases() - p : p - 1);       // typed position -> display index
+const pending = () => subs.size > 0 || dels.size > 0 || [...inserts.values()].some(s => s);
+
+function editAfterBuild() {
+  subs = new Map(); dels = new Set(); inserts = new Map(); insEl = new Map();
+  sel = null; paintedSel = null; insMode = false;
+  idxOf = new Map(dnaSpans.map((s, i) => [s, i]));
+  if (editRef === null) history = [];
+  selA.value = ''; selB.value = '';
+  updateEditBar();
+}
+
+function updateEditBar() {
+  insBtn.setAttribute('aria-pressed', insMode ? 'true' : 'false');
+  runBtn.classList.toggle('ready', pending());
+  undoBtn.hidden = history.length === 0;
+  dnaSpans.forEach(s => s.classList.remove('cur'));
+  if (sel && !insMode && cursor <= sel.b && dnaSpans[cursor]) dnaSpans[cursor].classList.add('cur');
+  for (const [i, el] of insEl) el.classList.toggle('open', insMode && sel && i === sel.a);
+}
+
+function paintSel() {
+  if (paintedSel) for (let i = paintedSel.a; i <= paintedSel.b; i++) dnaSpans[i] && dnaSpans[i].classList.remove('sel');
+  paintedSel = sel ? { a: sel.a, b: sel.b } : null;
+  if (sel) for (let i = sel.a; i <= sel.b; i++) dnaSpans[i].classList.add('sel');
+}
+
+function insHolder(i) {
+  let el = insEl.get(i);
+  if (!el) {
+    el = mk('span', 'ins', inserts.get(i) || '');
+    const at = dnaSpans[i];
+    at.parentNode.insertBefore(el, at.nextSibling);
+    insEl.set(i, el);
+  }
+  return el;
+}
+
+function setSel(i, j, fromInputs) {
+  const n = nBases();
+  if (!n) return;
+  i = Math.max(0, Math.min(n - 1, i)); j = Math.max(0, Math.min(n - 1, j));
+  sel = { a: Math.min(i, j), b: Math.max(i, j) };
+  cursor = sel.a;
+  paintSel();
+  if (!fromInputs) {
+    const p = [rawPos(sel.a), rawPos(sel.b)].sort((x, y) => x - y);
+    selA.value = p[0]; selB.value = p[1];
+  }
+  if (insMode) insHolder(sel.a);
+  updateEditBar();
+}
+
+function selFromInputs(scroll) {
+  const a = parseInt(selA.value, 10), b = parseInt(selB.value || selA.value, 10);
+  const n = nBases();
+  if (!(a >= 1 && a <= n && b >= 1 && b <= n)) { if (scroll) { nudge(selA.value && !(a >= 1 && a <= n) ? selA : selB); } return false; }
+  setSel(dispIdx(a), dispIdx(b), true);
+  if (!selB.value) selB.value = a;
+  if (scroll) dnaSpans[sel.a].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
+function setBase(i, ch) {
+  const s = dnaSpans[i];
+  s.classList.remove('A', 'T', 'G', 'C');
+  s.classList.add(ch);
+  s.textContent = ch;
+}
+
+function typeBase(ch) {
+  if (!sel) { nudge(selA); return; }
+  if (insMode) {
+    inserts.set(sel.a, (inserts.get(sel.a) || '') + ch);
+    insHolder(sel.a).textContent = inserts.get(sel.a);
+  } else {
+    while (cursor <= sel.b && dels.has(cursor)) cursor++;
+    if (cursor > sel.b) { nudge(selB); return; }
+    if (ch === seq[cursor]) subs.delete(cursor); else subs.set(cursor, ch);
+    setBase(cursor, ch);
+    dnaSpans[cursor].classList.toggle('pend', subs.has(cursor));
+    cursor++;
+  }
+  updateEditBar();
+}
+
+function backBase() {
+  if (!sel) return;
+  if (insMode) {
+    const t = inserts.get(sel.a) || '';
+    if (!t) return;
+    inserts.set(sel.a, t.slice(0, -1));
+    insHolder(sel.a).textContent = inserts.get(sel.a);
+  } else {
+    if (cursor <= sel.a) return;
+    cursor--;
+    subs.delete(cursor);
+    setBase(cursor, seq[cursor]);
+    dnaSpans[cursor].classList.remove('pend');
+  }
+  updateEditBar();
+}
+
+function toggleDel() {
+  if (mode !== 'done') return;
+  if (!sel) { nudge(selA); return; }
+  let all = true;
+  for (let i = sel.a; i <= sel.b; i++) if (!dels.has(i)) { all = false; break; }
+  for (let i = sel.a; i <= sel.b; i++) {
+    if (all) dels.delete(i);
+    else { dels.add(i); subs.delete(i); setBase(i, seq[i]); dnaSpans[i].classList.remove('pend'); }
+    dnaSpans[i].classList.toggle('pend-del', !all);
+  }
+  updateEditBar();
+}
+
+function toggleIns() {
+  if (mode !== 'done') return;
+  insMode = !insMode;
+  if (insMode && sel) insHolder(sel.a);
+  if (!insMode) for (const [i, el] of insEl) if (!inserts.get(i)) { el.remove(); insEl.delete(i); }
+  if (insMode && !sel) nudge(selA);
+  updateEditBar();
+}
+
+function discardEdits() {
+  for (const i of subs.keys()) { setBase(i, seq[i]); dnaSpans[i].classList.remove('pend'); }
+  for (const i of dels) dnaSpans[i].classList.remove('pend-del');
+  for (const el of insEl.values()) el.remove();
+  subs = new Map(); dels = new Set(); inserts = new Map(); insEl = new Map();
+  insMode = false; sel = null; paintSel();
+  selA.value = ''; selB.value = '';
+  updateEditBar();
+}
+
+function draftSeq() {
+  let out = '';
+  for (let i = 0; i < seq.length; i++) {
+    if (!dels.has(i)) out += subs.has(i) ? subs.get(i) : seq[i];
+    if (inserts.get(i)) out += inserts.get(i);
+  }
+  return out;
+}
+
+function runEdits() {
+  if (mode !== 'done') return;
+  if (!pending()) { nudge(runBtn); return; }
+  const next = draftSeq();
+  if (!next) { nudge(runBtn); return; }
+  stopTour(true);
+  if (editRef === null) editRef = (cmp && structure && !structure.puzzle) ? structure.sequence : seq;
+  const prevStart = orfStart, prevFrame = frameOverride;
+  if (orfStart !== null) {       // the chosen start moves with the bases in front of it
+    if (dels.has(orfStart)) { orfStart = null; frameOverride = null; }
+    else {
+      let d = 0;
+      for (const i of dels) if (i < orfStart) d--;
+      for (const [i, t] of inserts) if (i < orfStart) d += t.length;
+      orfStart += d; frameOverride = orfStart % 3;
+    }
+  }
+  history.push({ seq, orfStart: prevStart, frameOverride: prevFrame });
+  const prev = seq;
+  seq = next;
+  origin = new Array(seq.length).fill(0);
+  hideNote();
+  mode = 'busy';
+  run(seq, { edit: true, quiet: true, prev, focus: runBtn });
+}
+
+// press, drag, release: the bases passed over are highlighted. A plain click on a
+// green ATG still reads from there; a plain click anywhere else highlights one base.
+let drag = null;
+const baseAt = (x, y) => {
+  const t = document.elementFromPoint(x, y);
+  const el = t && t.closest && t.closest('#dna .base');
+  return el && idxOf.has(el) ? el : null;
+};
+dnaQ.box.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || mode !== 'done') return;
+  const el = e.target.closest && e.target.closest('#dna .base');
+  if (!el || !idxOf.has(el)) return;
+  e.preventDefault();
+  stopTour(true);
+  const i = idxOf.get(el);
+  drag = { from: (e.shiftKey && sel) ? sel.a : i, start: i, moved: !!(e.shiftKey && sel), el };
+  if (drag.moved) setSel(drag.from, i);
+  dnaQ.box.setPointerCapture(e.pointerId);
+});
+dnaQ.box.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const el = baseAt(e.clientX, e.clientY);
+  if (!el) return;
+  const i = idxOf.get(el);
+  if (i !== drag.start) drag.moved = true;
+  if (drag.moved) setSel(drag.from, i);
+});
+const endDrag = e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.moved) return;
+  if (d.el.classList.contains('orf') && d.el.dataset.orf !== undefined) { selectOrf(+d.el.dataset.orf); return; }
+  setSel(d.start, d.start);
+};
+dnaQ.box.addEventListener('pointerup', endDrag);
+dnaQ.box.addEventListener('pointercancel', () => { drag = null; });
+// the gesture above decides everything; the old click-to-read handler must not fire too
+dnaQ.box.addEventListener('click', e => { if (e.target.closest('#dna')) e.stopPropagation(); }, true);
+
+for (const inp of [selA, selB]) {
+  inp.addEventListener('input', () => {
+    inp.value = inp.value.replace(/\D/g, '');
+    if (mode === 'done') selFromInputs(false);
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (mode === 'done' && selFromInputs(true)) leaveField(); }
+  });
+}
+// once a range is set, the keyboard belongs to the bases, so Backspace undoes a base
+// instead of eating a digit
+dnaQ.box.tabIndex = -1;
+dnaQ.box.style.outline = 'none';
+function leaveField() { dnaQ.box.focus({ preventScroll: true }); }
+function undoRun() {
+  if (mode !== 'done' || !history.length) return;
+  stopTour(true);
+  const h = history.pop();
+  const prev = seq;
+  seq = h.seq; orfStart = h.orfStart; frameOverride = h.frameOverride;
+  origin = new Array(seq.length).fill(0);
+  hideNote();
+  mode = 'busy';
+  run(seq, { edit: true, quiet: true, prev, focus: history.length ? undoBtn : runBtn });
+}
+undoBtn.addEventListener('click', undoRun);
+delBtn.addEventListener('click', toggleDel);
+insBtn.addEventListener('click', toggleIns);
+runBtn.addEventListener('click', runEdits);
+
+document.addEventListener('keydown', e => {
+  if (mode !== 'done' || resultsStage.hidden || infoOpen || !guideEl.hidden || tour) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target, inField = t === selA || t === selB;
+  if (t && t.tagName === 'INPUT' && !inField) return;
+  const k = e.key;
+  if (/^[atgcATGC]$/.test(k)) { e.preventDefault(); if (inField) leaveField(); typeBase(k.toUpperCase()); }
+  else if (k === 'Backspace' && !inField) { e.preventDefault(); backBase(); }
+  else if (k === 'Delete' && !inField) { e.preventDefault(); toggleDel(); }
+  else if (k === 'Escape' && (sel || pending())) { e.preventDefault(); discardEdits(); }
+});
+// ---------- end highlight and edit ----------
 
 renderTyped(false);
 capture.focus({ preventScroll: true });
