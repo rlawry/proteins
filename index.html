@@ -921,6 +921,7 @@
     font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
   }
   #q-edit .lbl { margin-right: 2px; }
+  #q-edit .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
   #q-edit input {
     width: 6.5ch; box-sizing: content-box;
     font: inherit; font-size: 12px; letter-spacing: 0.04em; text-transform: none;
@@ -952,6 +953,11 @@
   #dna .ins.open:empty { display: inline-block; width: 0; height: 1em; vertical-align: text-bottom; background: none; }
   @keyframes caret { 50% { border-right-color: transparent; } }
   /* ---------- end highlight and edit ---------- */
+  #bar #dir-warn { margin-left: auto; color: var(--warn); font-size: 11px; letter-spacing: 0.06em; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #bar #dir-warn[hidden] { display: none; }
+  #bar #dir-warn .short { display: none; }
+  @media (max-width: 1250px) { #bar #dir-warn .long { display: none; } #bar #dir-warn .short { display: inline; } }
+  @media (max-width: 640px) { #bar #dir-warn { display: none; } }
 </style>
 </head>
 <body>
@@ -979,12 +985,16 @@
   <div class="grp"><span class="lbl">mark</span><button class="hbtn" type="button" id="hl-atg" aria-pressed="false" title="Highlight every ATG in this frame">ATG</button><button class="hbtn" type="button" id="hl-stop" aria-pressed="false" title="Highlight every stop codon in this frame">Stop</button></div>
   <div class="grp"><span class="lbl">dna zoom</span><button class="zbtn" type="button" data-zoom="1" aria-pressed="true" title="Shrink everything to fit">fit</button><button class="zbtn" type="button" data-zoom="2" aria-pressed="false" title="Twice the fitted size">2&times;</button><button class="zbtn" type="button" data-zoom="4" aria-pressed="false" title="Four times the fitted size">4&times;</button><button class="zbtn" type="button" data-zoom="8" aria-pressed="false" title="Eight times the fitted size">8&times;</button></div>
   <div class="grp"><span class="lbl">strand</span><button id="strand-swap" type="button" aria-pressed="false">⇄</button><button id="flip-dir" type="button" aria-pressed="false" aria-label="Reverse the reading direction"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.72 11.68A6.5 6.5 0 0 1 14.60 5.40"/><path d="M16.28 8.32A6.5 6.5 0 0 1 5.40 14.60"/><polygon points="16.29,7.10 12.55,6.18 15.37,3.35"/><polygon points="3.71,12.90 7.45,13.82 4.63,16.65"/></svg></button></div>
+  <div class="grp" id="dir-warn" hidden title="Coding DNA is running 3&prime;&rarr;5&prime;. This is backwards. No cell reads DNA this way."><span class="long">Coding DNA is running 3&prime;&rarr;5&prime;. This is backwards. No cell reads DNA this way.</span><span class="short">3&prime;&rarr;5&prime;: backwards</span></div>
 </header>
 <div id="results-stage" hidden>
   <section class="quad" id="q-dna">
     <h2>Coding DNA &middot; <span id="dir-coding">5'&rarr;3'</span></h2>
     <div class="box" id="dna-box"><div class="seq" id="dna"></div></div>
     <div id="q-edit">
+      <span class="lbl">CDS start</span>
+      <input id="utr-off" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="1" aria-label="CDS start" title="The first number after CDS in the GenBank record. That base becomes c.1.">
+      <span class="sep"></span>
       <span class="lbl">highlight</span>
       <input id="sel-a" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Start position">
       <span class="lbl">to</span>
@@ -1858,10 +1868,6 @@ async function run(input, opts = {}) {
     messages.push({ kind: 'note', text: 'Genomic DNA: ' + structure.introns.length
       + ' introns still in it, so the reading stops early.' });
   }
-  if (swapped || flipped) {
-    messages.push({ kind: 'note', text: 'Showing ' + strandWording()
-      + (cmp ? '.' : '. Mutation marks are off while this is on, and the lineage tour puts it back first.') });
-  }
   // the intron line already says why the reading stops; the parser's generic
   // warnings only restate it in alarming words
   const hush = !!(structure && structure.introns) && !spliced;
@@ -2055,7 +2061,7 @@ swapBtn.addEventListener('click', () => {
 // ---------- reset ----------
 resetBtn.addEventListener('click', () => {
   runId++;
-  editRef = null;
+  editRef = null; $('utr-off').value = '';
   seq = '';
   origin = [];
   res = null;
@@ -2231,6 +2237,7 @@ function reverseOf(s) {
 // Change one without the other and the arrow turns around.
 function updateDirLabels() {
   const fwd = (swapped === flipped);
+  $('dir-warn').hidden = fwd;
   dirCoding.textContent = fwd ? "5'→3'" : "3'→5'";
   dirTemplate.textContent = fwd ? "3'→5'" : "5'→3'";
   flipBtn.setAttribute('aria-pressed', flipped ? 'true' : 'false');
@@ -3217,6 +3224,12 @@ let paintedSel = null;
 const nBases = () => dnaSpans.length;
 const rawPos = i => (flipped ? nBases() - i : i + 1);        // display index -> typed position
 const dispIdx = p => (flipped ? nBases() - p : p - 1);       // typed position -> display index
+const utrIn = $('utr-off');
+const utr = () => { const v = parseInt(utrIn.value, 10); return v > 1 && v <= nBases() ? v - 1 : 0; };   // bases ahead of c.1
+// HGVS c. numbering: c.1 is the first base after the lead UTR, and the UTR counts
+// back from c.-1. There is no c.0.
+const toUser = raw => { const L = utr(); return !L ? raw : raw > L ? raw - L : raw - L - 1; };
+const fromUser = c => { const L = utr(); return !L ? c : c > 0 ? c + L : c < 0 ? L + c + 1 : NaN; };
 const pending = () => subs.size > 0 || dels.size > 0 || [...inserts.values()].some(s => s);
 
 function editAfterBuild() {
@@ -3263,18 +3276,18 @@ function setSel(i, j, fromInputs) {
   paintSel();
   if (!fromInputs) {
     const p = [rawPos(sel.a), rawPos(sel.b)].sort((x, y) => x - y);
-    selA.value = p[0]; selB.value = p[1];
+    selA.value = toUser(p[0]); selB.value = toUser(p[1]);
   }
   if (insMode) insHolder(sel.a);
   updateEditBar();
 }
 
 function selFromInputs(scroll) {
-  const a = parseInt(selA.value, 10), b = parseInt(selB.value || selA.value, 10);
+  const a = fromUser(parseInt(selA.value, 10)), b = fromUser(parseInt(selB.value || selA.value, 10));
   const n = nBases();
   if (!(a >= 1 && a <= n && b >= 1 && b <= n)) { if (scroll) { nudge(selA.value && !(a >= 1 && a <= n) ? selA : selB); } return false; }
   setSel(dispIdx(a), dispIdx(b), true);
-  if (!selB.value) selB.value = a;
+  if (!selB.value) selB.value = selA.value;
   if (scroll) dnaSpans[sel.a].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   return true;
 }
@@ -3427,7 +3440,7 @@ dnaQ.box.addEventListener('click', e => { if (e.target.closest('#dna')) e.stopPr
 
 for (const inp of [selA, selB]) {
   inp.addEventListener('input', () => {
-    inp.value = inp.value.replace(/\D/g, '');
+    inp.value = inp.value.replace(/[^\d-]/g, '').replace(/(?!^)-/g, '');   // c.-12 is a real position
     if (mode === 'done') selFromInputs(false);
   });
   inp.addEventListener('keydown', e => {
@@ -3451,6 +3464,14 @@ function undoRun() {
   run(seq, { edit: true, quiet: true, prev, focus: history.length ? undoBtn : runBtn });
 }
 undoBtn.addEventListener('click', undoRun);
+utrIn.addEventListener('input', () => {
+  utrIn.value = utrIn.value.replace(/\D/g, '');
+  if (sel) {                     // same bases, renumbered
+    const p = [rawPos(sel.a), rawPos(sel.b)].sort((x, y) => x - y);
+    selA.value = toUser(p[0]); selB.value = toUser(p[1]);
+  }
+});
+utrIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); selA.focus(); } });
 delBtn.addEventListener('click', toggleDel);
 insBtn.addEventListener('click', toggleIns);
 runBtn.addEventListener('click', runEdits);
@@ -3459,7 +3480,7 @@ document.addEventListener('keydown', e => {
   if (mode !== 'done' || resultsStage.hidden || infoOpen || !guideEl.hidden || tour) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target, inField = t === selA || t === selB;
-  if (t && t.tagName === 'INPUT' && !inField) return;
+  if (t && t.tagName === 'INPUT' && !inField) return;   // includes the UTR box
   const k = e.key;
   if (/^[atgcATGC]$/.test(k)) { e.preventDefault(); if (inField) leaveField(); typeBase(k.toUpperCase()); }
   else if (k === 'Backspace' && !inField) { e.preventDefault(); backBase(); }
