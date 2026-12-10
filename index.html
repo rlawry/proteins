@@ -1023,6 +1023,15 @@
   #q-aa { grid-column: 4 / 7; grid-row: 3; }
   #q-rna { border-bottom-width: 1px; }
   #q-dna, #q-tmpl { border-bottom-width: 0; }
+  #q-pdf { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; min-height: 0; }
+  #q-pdf .ebtn {
+    font: inherit; font-size: 11px; line-height: 1; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 6px 10px; border-radius: 4px; cursor: pointer;
+    color: var(--accent); background: transparent; border: 1px solid var(--accent);
+  }
+  #q-pdf .ebtn:hover, #q-pdf .ebtn:focus-visible { color: #000; background: var(--accent); outline: none; }
+  html.light #q-pdf .ebtn:hover, html.light #q-pdf .ebtn:focus-visible { color: #fff; }
+  #q-pdf .ebtn[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -1089,6 +1098,7 @@
   <section class="quad" id="q-aa">
     <h2>Protein &middot; amino acid chain</h2>
     <div class="box" id="aa-box"><div class="chain" id="chain"></div></div>
+    <div id="q-pdf"><button class="ebtn" id="pdf-btn" type="button" hidden>Poster PDF</button><button class="ebtn" id="pdf1-btn" type="button" hidden>Single page PDF</button></div>
   </section>
 </div>
 
@@ -1617,6 +1627,7 @@ function gridKey(e) {
 capture.addEventListener('paste', e => {
   const t = e.clipboardData && e.clipboardData.getData('text');
   if (mode !== 'input' || !t || !t.includes('>')) return;
+  const hd = t.match(/^\s*>\s*(\S+)/m); pastedAcc = hd ? hd[1] : null;
   e.preventDefault();
   capture.value = t.replace(/^[ \t]*>.*$/gm, '').replace(/[\r\n]+/g, '');
   capture.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2130,7 +2141,7 @@ swapBtn.addEventListener('click', () => {
 // ---------- reset ----------
 resetBtn.addEventListener('click', () => {
   runId++;
-  editRef = null; $('utr-off').value = '';
+  editRef = null; $('utr-off').value = ''; pastedAcc = null;
   seq = '';
   origin = [];
   res = null;
@@ -3306,6 +3317,7 @@ function editAfterBuild() {
   sel = null; paintedSel = null; insMode = false;
   idxOf = new Map(dnaSpans.map((s, i) => [s, i]));
   if (editRef === null) history = [];
+  updatePdfBtn();
   selA.value = ''; selB.value = '';
   updateEditBar();
 }
@@ -3589,6 +3601,455 @@ darkBtn.addEventListener('click', () => setTheme(false));
 for (const b of [lightBtn, darkBtn]) b.addEventListener('pointerup', () => setTimeout(() => { if (mode === 'input') capture.focus({ preventScroll: true }); }, 0));
 try { if (localStorage.getItem('dna-theme') === 'light') setTheme(true); } catch (e) {}
 // ---------- end light and dark ----------
+
+
+// ---------- mutation report (PDF) ----------
+// HGVS names for what changed between the reference and the edited sequence, and a
+// one-page, black-on-white letter PDF that shows it. The PDF is written by hand:
+// Courier and Helvetica are built into every PDF reader, so nothing is downloaded.
+const pdfBtn = $('pdf-btn'), pdf1Btn = $('pdf1-btn');
+let pastedAcc = null;                  // accession from a pasted FASTA header, if any
+
+const p3 = abbr => (abbr === 'Stop' ? 'Ter' : abbr);
+
+// Split the edit into separate variants, each with ref range [ra, rb) and alt text.
+function variantBlocks(R, A) {
+  const ops = diffSeq(R, A);
+  let blocks = [];
+  if (!ops) {                          // too big to align: one block from the trimmed ends
+    let p = 0; while (p < R.length && p < A.length && R[p] === A[p]) p++;
+    let s = 0; while (s < R.length - p && s < A.length - p && R[R.length - 1 - s] === A[A.length - 1 - s]) s++;
+    blocks.push({ ra: p, rb: R.length - s, aa: p, ab: A.length - s });
+  } else {
+    for (const o of ops) {
+      const r = o.t === 'ins' ? [o.a, o.a] : [o.a, o.a + 1];
+      const a = o.t === 'del' ? [o.b, o.b] : [o.b, o.b + 1];
+      const last = blocks[blocks.length - 1];
+      if (last && r[0] <= last.rb && a[0] <= last.ab) {
+        last.rb = Math.max(last.rb, r[1]); last.ab = Math.max(last.ab, a[1]);
+      } else blocks.push({ ra: r[0], rb: r[1], aa: a[0], ab: a[1] });
+    }
+  }
+  return blocks.map(b => {
+    let ra = b.ra, rb = b.rb, alt = A.slice(b.aa, b.ab);
+    const ref = R.slice(ra, rb);
+    let kind;
+    if (ref.length === 1 && alt.length === 1) kind = 'sub';
+    else if (!alt) {                   // deletion: as far 3' as it will go
+      kind = 'del';
+      while (rb < R.length && R[ra] === R[rb]) { ra++; rb++; }
+    } else if (!ref) {                 // insertion: as far 3' as it will go, then dup?
+      kind = 'ins';
+      while (ra < R.length && R[ra] === alt[0]) { alt = alt.slice(1) + R[ra]; ra++; }
+      rb = ra;
+      if (ra - alt.length >= 0 && R.slice(ra - alt.length, ra) === alt) kind = 'dup';
+    } else kind = 'delins';
+    return { kind, ra, rb, ref: R.slice(ra, rb), alt };
+  });
+}
+
+function hgvsC(blocks, S, E) {
+  // c.1 is base S; the UTR in front counts back from c.-1, after the stop is c.*1
+  const c = i => (i < S ? String(i - S) : i <= E ? String(i - S + 1) : '*' + (i - E));
+  const span = (a, b) => (a === b ? c(a) : c(a) + '_' + c(b));
+  const one = v => {
+    if (v.kind === 'sub') return c(v.ra) + v.ref + '>' + v.alt;
+    if (v.kind === 'del') return span(v.ra, v.rb - 1) + 'del';
+    if (v.kind === 'dup') return span(v.ra - v.alt.length, v.ra - 1) + 'dup';
+    if (v.kind === 'ins') return c(v.ra - 1) + '_' + c(v.ra) + 'ins' + v.alt;
+    return span(v.ra, v.rb - 1) + 'delins' + v.alt;
+  };
+  return blocks.length === 1 ? 'c.' + one(blocks[0]) : 'c.[' + blocks.map(one).join(';') + ']';
+}
+
+function hgvsP(refD, altD, frameshift) {
+  const R = refD.codons.map(x => p3(x.abbr)), A = altD.codons.map(x => p3(x.abbr));
+  if (!altD.canBegin || A[0] !== 'Met') return { text: 'p.(Met1?)', i: 0, R, A, fs: false, X: R.length, Y: 0 };
+  let i = 0; while (i < R.length && i < A.length && R[i] === A[i]) i++;
+  if (i === R.length && i === A.length) return { text: 'p.(=)', i: -1, R, A, fs: false, X: 0, Y: 0 };
+  const n = k => R[k] + (k + 1);
+  if (frameshift) {
+    if (A[i] === 'Ter') return { text: 'p.(' + n(i) + 'Ter)', i, R, A, fs: true };
+    const t = A.indexOf('Ter', i);
+    return { text: 'p.(' + n(i) + A[i] + 'fsTer' + (t < 0 ? '?' : t - i + 1) + ')', i, R, A, fs: true };
+  }
+  if (A[i] === 'Ter' && R[i] !== 'Ter') return { text: 'p.(' + n(i) + 'Ter)', i, R, A, fs: false, X: R.length - i - 1, Y: 1 };
+  let j = 0; while (j < R.length - i && j < A.length - i && R[R.length - 1 - j] === A[A.length - 1 - j]) j++;
+  const X = R.slice(i, R.length - j), Y = A.slice(i, A.length - j);
+  const out = t => ({ text: 'p.(' + t + ')', i, R, A, fs: false, X: X.length, Y: Y.length });
+  if (X.length === 1 && Y.length === 1) {
+    if (X[0] === 'Ter') { const t = A.indexOf('Ter', i + 1); return out(n(i) + Y[0] + 'extTer' + (t < 0 ? '?' : t - i)); }
+    return out(n(i) + Y[0]);
+  }
+  if (!Y.length) return out((X.length === 1 ? n(i) : n(i) + '_' + n(i + X.length - 1)) + 'del');
+  if (!X.length) return out(n(i - 1) + '_' + n(i) + 'ins' + Y.join(''));
+  return out((X.length === 1 ? n(i) : n(i) + '_' + n(i + X.length - 1)) + 'delins' + Y.join(''));
+}
+
+function mutationReport() {
+  const R = editRef !== null ? editRef : structure.sequence, A = seq;
+  const L = utr();
+  const refD = decode(R, null, L ? L : null);
+  const S = refD.start, E = refD.end - 1;
+  const blocks = variantBlocks(R, A);
+  // protein effect of a set of variants: the start codon moves with any length
+  // change in front of it, and a net change inside the CDS that is not a whole
+  // number of codons shifts the frame
+  const effect = (seqAlt, vs) => {
+    let S2 = S, net = 0;
+    for (const v of vs) {
+      const d = v.alt.length - v.ref.length;
+      if (v.rb <= S) S2 += d; else if (v.ra <= E) net += d;
+    }
+    return hgvsP(refD, decode(seqAlt, null, S2 >= 0 ? S2 : null), net % 3 !== 0);
+  };
+  const p = effect(A, blocks);          // the whole edit, for the chains
+  p.parts = [p];
+  if (blocks.length > 1) {               // each variant named on its own, HGVS allele style
+    p.parts = blocks.map(v => effect(R.slice(0, v.ra) + v.alt + R.slice(v.rb), [v]));
+    p.text = 'p.[(' + p.parts.map(e => e.text.replace(/^p\.\((.*)\)$/, '$1')).join(';') + ')]';
+  }
+  const acc = (pastedAcc || (structure && structure.accession) || '').trim();
+  const prefix = /^N[MR]_\d+(\.\d+)?$/.test(acc) ? acc + ':' : '';
+  return { R, A, S, E, L, refD, blocks, p, title: prefix + hgvsC(blocks, S, E) };
+}
+
+// ---- a very small PDF writer ----
+function makePdf(pages, PW, PH) {
+  const esc = t => String(t).replace(/[^\x20-\x7e]/g, '?').replace(/([\\()])/g, '\\$1');
+  const objs = [];
+  const add = s => { objs.push(s); return objs.length; };
+  const fonts = { F1: 'Courier', F2: 'Courier-Bold', F3: 'Helvetica', F4: 'Helvetica-Bold' };
+  const fontRefs = Object.entries(fonts).map(([k, f]) =>
+    [k, add('<< /Type /Font /Subtype /Type1 /BaseFont /' + f + ' /Encoding /WinAnsiEncoding >>')]);
+  const pagesId = objs.length + 1 + pages.length * 2;   // reserved below
+  const pageIds = [];
+  for (const ops of pages) {
+    const body = ops.map(o => o.t === 'text'
+      ? 'BT /' + o.f + ' ' + o.s + ' Tf ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' Td (' + esc(o.str) + ') Tj ET'
+      : o.t === 'rect' ? o.lw.toFixed(2) + ' w ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' ' + o.w.toFixed(2) + ' ' + o.h.toFixed(2) + ' re S'
+      : o.w.toFixed(2) + ' w ' + o.x1.toFixed(2) + ' ' + o.y1.toFixed(2) + ' m ' + o.x2.toFixed(2) + ' ' + o.y2.toFixed(2) + ' l S').join('\n');
+    const c = add('<< /Length ' + body.length + ' >>\nstream\n' + body + '\nendstream');
+    pageIds.push(add('<< /Type /Page /Parent ' + pagesId + ' 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Contents ' + c +
+      ' 0 R /Resources << /Font << ' + fontRefs.map(([k, id]) => '/' + k + ' ' + id + ' 0 R').join(' ') + ' >> >> >>'));
+  }
+  add('<< /Type /Pages /Kids [' + pageIds.map(i => i + ' 0 R').join(' ') + '] /Count ' + pageIds.length + ' >>');
+  const cat = add('<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>');
+  let out = '%PDF-1.4\n';
+  const offs = [];
+  objs.forEach((o, k) => { offs.push(out.length); out += (k + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+  const x = out.length;
+  out += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' +
+    offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
+    'trailer\n<< /Size ' + (objs.length + 1) + ' /Root ' + cat + ' 0 R >>\nstartxref\n' + x + '\n%%EOF';
+  return new Blob([out], { type: 'application/pdf' });
+}
+
+// one portrait page: the original coding DNA and mRNA with the change marked,
+// then the original chain over the changed chain
+function buildSingle() {
+  const m = mutationReport();
+  const { R, S, E, blocks, p } = m;
+  const pages = [[]];
+  let ops = pages[0], y = 738;
+  const X0 = 54, CW = 5.4, FS = 9, LH = 10.5;
+  const need = h => { if (y - h < 54) { ops = []; pages.push(ops); y = 738; } };
+  const text = (str, x, f, s) => ops.push({ t: 'text', str, x, y, f, s });
+  const line = (x1, y1, x2, y2, w) => ops.push({ t: 'line', x1, y1, x2, y2, w: w || 0.6 });
+
+  text(m.title, X0, 'F4', 16); y -= 22;
+  text(p.text, X0, 'F3', 12); y -= 10;
+  line(X0, y, 558, y, 0.8); y -= 18;
+
+  const mark = new Map();
+  for (const v of blocks) {
+    if (v.kind === 'sub' || v.kind === 'delins') for (let i = v.ra; i < v.rb; i++) mark.set(i, '^');
+    else if (v.kind === 'del') for (let i = v.ra; i < v.rb; i++) mark.set(i, '-');
+    else mark.set(Math.max(0, v.ra - 1), '+');
+  }
+  const first = Math.min(...blocks.map(v => Math.max(0, v.ra - 1))), last = Math.max(...blocks.map(v => v.rb));
+  const PER = 60;
+  let w0 = 0, w1 = R.length;
+  if (R.length > 6 * PER) {
+    const mid = Math.floor((first + last) / 2);
+    w0 = Math.max(0, mid - 3 * PER); w1 = Math.min(R.length, w0 + 6 * PER);
+    w0 = Math.max(0, w1 - 6 * PER);
+  }
+  const rowOf = k => S + PER * Math.floor((k - S) / PER);
+  const cnum = i => (i < S ? String(i - S) : i <= E ? String(i - S + 1) : '*' + (i - E));
+
+  function dnaSection(title, conv) {
+    need(30); text(title, X0, 'F4', 10); y -= 14;
+    if (w0 > 0 || w1 < R.length) { text('Bases ' + (w0 + 1) + '-' + w1 + ' of ' + R.length + ' shown.', X0, 'F3', 8); y -= 12; }
+    for (let i = w0; i < w1; ) {
+      const r0 = rowOf(i), j = Math.min(w1, r0 + PER);
+      let marked = false;
+      for (let k = i; k < j; k++) if (mark.has(k)) marked = true;
+      need(LH + (marked ? 9 : 0) + 2);
+      text('c.' + cnum(i), X0, 'F3', 7);
+      const x = X0 + 40;
+      for (let k = i; k < j; k++) {
+        const d = k - r0, col = d + Math.floor(d / 3), mk = mark.get(k);
+        text(conv(R[k]), x + col * CW, mk ? 'F2' : 'F1', FS);
+        if (mk === '-') line(x + col * CW - 0.3, y + 2.6, x + (col + 1) * CW + 0.3, y + 2.6, 0.9);
+        if (mk) { text(mk, x + col * CW, 'F2', FS - 1); ops[ops.length - 1].y = y - 9; }
+      }
+      y -= LH + (marked ? 9 : 0) + 1;
+      i = j;
+    }
+    y -= 4;
+  }
+  dnaSection("Coding DNA, original (5' to 3')", b => b);
+  dnaSection("mRNA, original (5' to 3')", b => (b === 'T' ? 'U' : b));
+
+  const Rp = p.R, Ap = p.A, i0 = Math.max(0, p.i);
+  let a0 = 0, a1 = Math.max(Rp.length, Ap.length);
+  if (a1 > 165) { a0 = Math.max(0, i0 - 45); a0 -= a0 % 15; a1 = a0 + 120; }
+  const changedRef = new Map(), changedAlt = new Map();
+  let shift = 0;
+  for (const e of p.parts.filter(e => e.i >= 0).sort((a, b) => a.i - b.i)) {
+    if (e.fs) { changedRef.set(e.i, '^'); for (let k = e.i + shift; k < Ap.length; k++) changedAlt.set(k, '^'); break; }
+    for (let k = 0; k < e.X; k++) changedRef.set(e.i + k, e.Y ? '^' : '-');
+    for (let k = 0; k < e.Y; k++) changedAlt.set(e.i + shift + k, '^');
+    shift += e.Y - e.X;
+  }
+  function aaSection(title, chain, changed) {
+    need(30); text(title, X0, 'F4', 10); y -= 14;
+    const end = Math.min(chain.length, a1);
+    if (a0 > 0 || end < chain.length) { text('Residues ' + (a0 + 1) + '-' + end + ' of ' + chain.length + ' shown.', X0, 'F3', 8); y -= 12; }
+    for (let i = a0; i < end; i += 15) {
+      let marked = false;
+      for (let k = i; k < Math.min(end, i + 15); k++) if (changed.has(k)) marked = true;
+      need(LH + (marked ? 9 : 0) + 2);
+      text('p.' + (i + 1), X0, 'F3', 7);
+      for (let k = i; k < Math.min(end, i + 15); k++) {
+        const x = X0 + 40 + (k - i) * 4 * CW, c = changed.get(k);
+        text(chain[k], x, c ? 'F2' : 'F1', FS);
+        if (c) { text(c, x + CW, 'F2', FS - 1); ops[ops.length - 1].y = y - 9; }
+      }
+      y -= LH + (marked ? 9 : 0) + 1;
+    }
+    y -= 4;
+  }
+  aaSection('Amino acid chain, original', Rp, changedRef);
+  aaSection('Amino acid chain, with the change', Ap, changedAlt);
+
+  need(30);
+  line(X0, y + 4, 558, y + 4, 0.5); y -= 10;
+  text('^ changed    - deleted    + bases inserted after this one    Ter = stop', X0, 'F3', 8);
+  return { blob: makePdf(pages, 612, 792), title: m.title };
+}
+
+function buildPoster() {
+  const m = mutationReport();
+  const { R, S, E, blocks, p } = m;
+  const W = 792, H = 612, M = 40;                     // letter, landscape
+  const HW = 0.56;                                     // rough Helvetica width per point of size
+  const pages = [];
+  let ops;
+  const page = () => { ops = []; pages.push(ops); };
+  const text = (str, x, y, f, s) => ops.push({ t: 'text', str, x, y, f, s });
+  const line = (x1, y1, x2, y2, w) => ops.push({ t: 'line', x1, y1, x2, y2, w: w || 0.8 });
+  const box = (x, y, w, h, lw) => ops.push({ t: 'rect', x, y, w, h, lw: lw || 1.6 });
+  const fitSize = (str, max, width, k) => Math.min(max, width / ((k || HW) * Math.max(1, str.length)));
+  const wrap = (t, n) => { const out = []; let cur = ''; for (const w of t.split(' ')) { if ((cur + ' ' + w).trim().length > n) { out.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); } if (cur) out.push(cur); return out; };
+  const acc = m.title.includes(':') ? m.title.split(':')[0] : '';
+  const cName = m.title.includes(':') ? m.title.slice(m.title.indexOf(':') + 1) : m.title;
+  const footer = (k) => {
+    text('page ' + k + ' of 3', W - M - 48, 22, 'F3', 9);
+  };
+  const cnum = i => (i < S ? String(i - S) : i <= E ? String(i - S + 1) : '*' + (i - E));
+  const v0 = blocks[0];
+
+  // ---------- page 1: the name and the codon that changed ----------
+  page();
+  let y = H - M - 10;
+  if (acc) { text(acc, M, y, 'F3', 16); y -= 20; }
+  const tS = fitSize(cName, 54, W - 2 * M, 0.6);
+  y -= tS; text(cName, M, y, 'F4', tS); y -= 14;
+  const pS = fitSize(p.text, 30, W - 2 * M);
+  y -= pS; text(p.text, M, y, 'F3', pS); y -= 64;
+
+  // the codons the first change touches, before and after
+  const refC = m.refD.codons;
+  const altD = decode(m.A, null, null);
+  const cA = refC.findIndex(c => c.pos + 3 > v0.ra - (v0.kind === 'ins' || v0.kind === 'dup' ? 1 : 0));
+  let before = [], after = [];
+  if (cA >= 0) {
+    const span = v0.kind === 'sub' ? 1 : Math.max(1, Math.ceil((v0.rb - refC[cA].pos) / 3));
+    before = refC.slice(cA, cA + Math.min(span, 4));
+    const shift = p.fs || (p.parts.length && p.parts[0].fs);
+    const aStart = altD.codons.findIndex(c => c.pos >= refC[cA].pos + (m.A.length - m.R.length) * 0);
+    const k0 = aStart < 0 ? cA : cA;
+    let n = shift ? 4 : Math.max(1, before.length + Math.round((v0.alt.length - v0.ref.length) / 3));
+    after = altD.codons.slice(k0, k0 + Math.min(n, 4));
+    if (shift) { const t = after.findIndex(c => c.stop); if (t >= 0) after = after.slice(0, t + 1); }
+  }
+  const CS = 56, CW = CS * 0.6;
+  const drawCodons = (cods, x, yy, other) => {
+    let xx = x;
+    for (let i = 0; i < cods.length; i++) {
+      const c = cods[i], o = other[i];
+      const diff = !o || o.dna !== c.dna;
+      text(c.dna, xx, yy, diff ? 'F2' : 'F1', CS);
+      text(c.stop ? 'Ter' : c.abbr, xx + 2, yy - 40, 'F3', 24);
+      if (diff) box(xx - 8, yy - 50, 3 * CW + 16, CS + 56, 2.2);
+      xx += 3 * CW + 30;
+    }
+    return xx;
+  };
+  if (before.length) {
+    const yb = y - CS;
+    text('Original', M - 8, yb + CS + 16, 'F3', 13);
+    const xEnd = drawCodons(before, M, yb, after);
+    // a plain arrow
+    const ax = xEnd, ay = yb + 10;
+    line(ax, ay, ax + 44, ay, 2.6); line(ax + 44, ay, ax + 31, ay + 10, 2.6); line(ax + 44, ay, ax + 31, ay - 10, 2.6);
+    text('Changed', ax + 62, yb + CS + 16, 'F3', 13);
+    if (after.length) drawCodons(after, ax + 70, yb, before);
+    else text('(removed)', ax + 70, yb, 'F3', 24);
+    y = yb - 96;
+  }
+  footer(1);
+
+  // ---------- page 2: DNA and mRNA, original over changed ----------
+  page();
+  // the two rows line up base for base: a deleted base leaves a gap below,
+  // an inserted one a gap above
+  const DS = 30, DW = DS * 0.6, LBL = 96;
+  const fitCodons = Math.floor((W - 2 * M - LBL) / (4 * DW));
+  let first = Math.min(...blocks.map(v => v.ra)), last = Math.max(...blocks.map(v => Math.max(v.rb, v.ra + 1)));
+  let onlyFirst = false;
+  if (Math.ceil((last - first) / 3) + 1 > fitCodons - 2) {      // changes too far apart for one line: show the first
+    first = v0.ra; last = Math.max(v0.rb, v0.ra + 1); onlyFirst = true;
+  }
+  const changeCodons = Math.ceil((last - first) / 3) + 1;
+  const flank = Math.max(1, Math.floor((fitCodons - changeCodons) / 2));
+  const codonOf = i => S + 3 * Math.floor((i - S) / 3);
+  let w0 = Math.max(0, codonOf(first) - 3 * flank), w1 = Math.min(R.length, codonOf(last) + 3 + 3 * flank);
+  const cols = [];
+  for (let k = w0; k < w1; ) {
+    const vi = blocks.find(v => (v.kind === 'ins' || v.kind === 'dup') && v.ra === k && !v.done);
+    if (vi) { for (const ch of vi.alt) cols.push({ r: '-', a: ch, on: true, k: -1 }); vi.done = true; }
+    const v = blocks.find(b => b.kind !== 'ins' && b.kind !== 'dup' && k >= b.ra && k < b.rb);
+    if (v && k === v.ra) {
+      const n = Math.max(v.ref.length, v.alt.length);
+      for (let j = 0; j < n; j++) cols.push({ r: v.ref[j] || '-', a: v.alt[j] || '-', on: true, k: v.ref[j] ? v.ra + j : -1 });
+      k = v.rb; continue;
+    }
+    cols.push({ r: R[k], a: R[k], on: false, k }); k++;
+  }
+  for (const b of blocks) delete b.done;
+  const rowX = M + LBL;
+  const drawPair = (title, conv, yTop) => {
+    text(title, M, yTop, 'F4', 16);
+    const yR = yTop - 52, yA = yR - 58;
+    text('Original', M, yR + 4, 'F3', 13); text('Changed', M, yA + 4, 'F3', 13);
+    text('c.' + cnum(w0), M, yR - 12, 'F3', 9);
+    let x = rowX, inCod = 0, run = null, lastX = 0;
+    const close = () => { if (run !== null) { for (const yy of [yR, yA]) box(run - 3, yy - 8, lastX + DW - run + 6, DS + 8, 2); run = null; } };
+    for (const c of cols) {
+      if (c.k >= 0 && inCod === 3) { if (!c.on) close(); x += DW; inCod = 0; }
+      if (c.on && run === null) run = x;
+      if (!c.on) close();
+      if (c.on) lastX = x;
+      text(c.r === '-' ? '-' : conv(c.r), x, yR, c.on ? 'F2' : 'F1', DS);
+      text(c.a === '-' ? '-' : conv(c.a), x, yA, c.on ? 'F2' : 'F1', DS);
+      if (c.k >= 0) inCod++;
+      x += DW;
+    }
+    close();
+    return yA - 56;
+  };
+  let y2 = H - M - 16;
+  y2 = drawPair("Coding DNA (5' to 3')", b => b, y2);
+  y2 = drawPair("mRNA (5' to 3')", b => (b === 'T' ? 'U' : b), y2 - 10);
+  text('Bases ' + (w0 + 1) + '-' + w1 + ' of ' + R.length + ' shown' + (onlyFirst ? ', around the first change' : '') + '. Boxes mark the change; a dash is a base that is not there.', M, y2, 'F3', 11);
+  footer(2);
+
+  // ---------- page 3: the protein, original over changed ----------
+  page();
+  const Rp = p.R, Ap = p.A;
+  const changedRef = new Map(), changedAlt = new Map();
+  let shiftAA = 0;
+  for (const e of p.parts.filter(e => e.i >= 0).sort((a, b) => a.i - b.i)) {
+    if (e.fs) { changedRef.set(e.i, 'x'); for (let k = e.i + shiftAA; k < Ap.length; k++) changedAlt.set(k, 'x'); break; }
+    for (let k = 0; k < e.X; k++) changedRef.set(e.i + k, e.Y ? 'x' : 'del');
+    for (let k = 0; k < e.Y; k++) changedAlt.set(e.i + shiftAA + k, 'x');
+    shiftAA += e.Y - e.X;
+  }
+  // the whole chain at the largest size that fits; a window only when it cannot
+  const avail = H - 2 * M - 40 - 2 * 30 - 30;          // space for the two chains' rows
+  let AS = 0, per = 0;
+  for (let s = 20; s >= 9; s -= 0.5) {
+    const pr = Math.floor((W - 2 * M - 50) / (4 * 0.6 * s));
+    const rows = Math.ceil(Rp.length / pr) + Math.ceil(Ap.length / pr);
+    if (rows * s * 1.55 <= avail) { AS = s; per = pr; break; }
+  }
+  let a0 = 0, aEnd = Infinity;
+  if (!AS) {
+    AS = 16; per = Math.floor((W - 2 * M - 50) / (4 * 0.6 * AS));
+    const i0 = Math.max(0, p.i);
+    a0 = Math.max(0, i0 - per - (i0 % per)); aEnd = a0 + 4 * per;
+  }
+  const AW = AS * 0.6, RH = AS * 1.55;
+  let y3 = H - M - 16;
+  const chain = (title, cs, changed) => {
+    text(title, M, y3, 'F4', 16); y3 -= 10;
+    const end = Math.min(cs.length, aEnd);
+    if (a0 > 0 || end < cs.length) { text('Residues ' + (a0 + 1) + '-' + end + ' of ' + cs.length + ' shown.', M + 260, y3 + 10, 'F3', 10); }
+    for (let i = a0; i < end; i += per) {
+      y3 -= RH;
+      text('p.' + (i + 1), M, y3, 'F3', 8);
+      for (let k = i; k < Math.min(end, i + per); k++) {
+        const x = M + 50 + (k - i) * 4 * AW;
+        const c = changed.get(k);
+        text(cs[k], x, y3, c ? 'F2' : 'F1', AS);
+        if (c) box(x - 2, y3 - AS * 0.3, 3 * AW + 4, AS * 1.15, AS > 12 ? 1.6 : 1);
+        if (c === 'del') line(x - 1, y3 + AS * 0.3, x + 3 * AW + 1, y3 + AS * 0.3, 1.2);
+      }
+    }
+    y3 -= 30;
+  };
+  chain('Amino acid chain, original', Rp, changedRef);
+  chain('Amino acid chain, changed', Ap, changedAlt);
+  text('Boxes mark what changed. Ter is the stop codon.', M, Math.max(44, y3 + 6), 'F3', 10);
+  footer(3);
+  return { blob: makePdf(pages, W, H), title: m.title };
+}
+
+// Inside Claude the viewer saves files through its own download prompt; opened as a
+// plain file, an ordinary link does the job.
+const hosted = !!(window.claude && window.claude.use);
+let saver;                              // undefined: still asking; null: no saving in this view
+if (hosted) window.claude.use('downloads').then(ns => { saver = ns; updatePdfBtn(); }, () => { saver = null; updatePdfBtn(); });
+
+async function downloadReport(single) {
+  if (mode !== 'done' || !cmp || !cmp.ops.length) return;
+  const btn = single ? pdf1Btn : pdfBtn;
+  const { blob, title } = single ? buildSingle() : buildPoster();
+  const name = (single ? '' : 'poster ') + title.replace(/>/g, '-').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') + '.pdf';
+  if (hosted) {
+    if (!saver) { nudge(btn); return; }
+    try { await saver.save({ filename: name, data: blob }); }
+    catch (err) {
+      const code = err && err.code;
+      if (code === 'declined') return;
+      if (code === 'rate_limited') { nudge(btn); return; }
+      if (code === 'host_unavailable') { for (const b of [pdfBtn, pdf1Btn]) b.disabled = true; btn.textContent = 'Open in a browser to save'; return; }
+      saver = null; updatePdfBtn();
+    }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+pdfBtn.addEventListener('click', () => downloadReport(false));
+pdf1Btn.addEventListener('click', () => downloadReport(true));
+function updatePdfBtn() { pdfBtn.hidden = pdf1Btn.hidden = !(cmp && cmp.ops && cmp.ops.length && (editRef !== null || structure)) || (hosted && saver === null); }
+// ---------- end mutation report ----------
 
 renderTyped(false);
 capture.focus({ preventScroll: true });
