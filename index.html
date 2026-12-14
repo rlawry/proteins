@@ -1320,8 +1320,9 @@ const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
 // Decode `seq` and compare it with the reference sequence `ref`.
 // Returns the edit ops, which typed bases are edits, which residues changed, and a verdict.
-function analyze(ref, seq, kind) {
-  const refRes = decode(ref), mutRes = decode(seq);
+function analyze(ref, seq, kind, refStart, seqStart) {
+  const refRes = decode(ref, null, refStart == null ? null : refStart);
+  const mutRes = decode(seq, null, seqStart == null ? null : seqStart);
   const refChain = refRes.codons.map(c => c.abbr);
   const mutChain = mutRes.codons.map(c => c.abbr);
   const identical = ref === seq;
@@ -1921,8 +1922,11 @@ async function run(input, opts = {}) {
   if (big) opts = Object.assign({}, opts, { quiet: true });
   const puzzle = structure && structure.puzzle;
   const solved = !!puzzle && r.canBegin && input.substr(r.start, puzzle.length) === puzzle;
-  cmp = (editRef !== null && !shifted) ? analyze(editRef, input, structure && structure.kind)
-    : (structure && !puzzle && !structure.introns && !spliced && !swapped && !flipped && !shifted) ? analyze(structure.sequence, input, structure.kind) : null;
+  const cmpRef = editRef !== null ? editRef
+    : (structure && !puzzle && !structure.introns && !spliced && !swapped && !flipped) ? structure.sequence : null;
+  // read the reference from the base that matches where this reading starts
+  cmpRefStart = (cmpRef !== null && shifted) ? refIndexOf(cmpRef, input, r.start) : null;
+  cmp = cmpRef === null ? null : analyze(cmpRef, input, structure && structure.kind, cmpRefStart, shifted ? r.start : null);
 
   // verdict on the structure first, then the decoder's own warnings
   const messages = [];
@@ -1936,8 +1940,7 @@ async function run(input, opts = {}) {
   }
   if (shifted) {
     messages.push({ kind: 'note', text: 'Reading from base ' + (r.start + 1) + ' (frame '
-      + (r.start % 3 + 1) + '), not the first ATG at base ' + (input.indexOf('ATG') + 1)
-      + '. Mutation marks are off while the reading is moved.' });
+      + (r.start % 3 + 1) + '), not the first ATG at base ' + (input.indexOf('ATG') + 1) + '.' });
   }
   if (spliced) {
     messages.push({ kind: 'ok', text: 'Introns removed. This is the message the ribosome reads.' });
@@ -3644,7 +3647,27 @@ function variantBlocks(R, A) {
       rb = ra;
       if (ra - alt.length >= 0 && R.slice(ra - alt.length, ra) === alt) kind = 'dup';
     } else kind = 'delins';
-    return { kind, ra, rb, ref: R.slice(ra, rb), alt };
+    const out = { kind, ra, rb, ref: R.slice(ra, rb), alt };
+    // a whole number of units added to or taken from a tandem repeat: HGVS writes
+    // the repeat itself, c.52CAG[61] for 61 copies of CAG starting at c.52
+    const moved = kind === 'del' ? out.ref : (kind === 'ins' || kind === 'dup') ? alt : '';
+    for (let k = 2; k <= 6 && moved; k++) {
+      if (moved.length % k) continue;
+      const u0 = moved.slice(0, k);
+      if (moved !== u0.repeat(moved.length / k)) continue;
+      // the stretch of R around the change that repeats with period k
+      let a = ra, b = kind === 'del' ? rb : ra;
+      if (kind !== 'del') { if (a - k < 0 || R.slice(a - k, a) !== u0) continue; a -= k; }   // the copy just before the insertion
+      while (a > 0 && R[a - 1] === R[a - 1 + k]) a--;
+      while (b < R.length && b - k >= 0 && R[b] === R[b - k]) b++;
+      const copies = Math.floor((b - a) / k);
+      if (copies < 3) continue;              // a pair of copies stays del or dup
+      const unit = R.slice(a, a + k);
+      const d = moved.length / k * (kind === 'del' ? -1 : 1);
+      out.rep = { pos: a, unit, n: copies + d };
+      break;
+    }
+    return out;
   });
 }
 
@@ -3653,6 +3676,7 @@ function hgvsC(blocks, S, E) {
   const c = i => (i < S ? String(i - S) : i <= E ? String(i - S + 1) : '*' + (i - E));
   const span = (a, b) => (a === b ? c(a) : c(a) + '_' + c(b));
   const one = v => {
+    if (v.rep) return c(v.rep.pos) + v.rep.unit + '[' + v.rep.n + ']';
     if (v.kind === 'sub') return c(v.ra) + v.ref + '>' + v.alt;
     if (v.kind === 'del') return span(v.ra, v.rb - 1) + 'del';
     if (v.kind === 'dup') return span(v.ra - v.alt.length, v.ra - 1) + 'dup';
@@ -3681,6 +3705,15 @@ function hgvsP(refD, altD, frameshift) {
     if (X[0] === 'Ter') { const t = A.indexOf('Ter', i + 1); return out(n(i) + Y[0] + 'extTer' + (t < 0 ? '?' : t - i)); }
     return out(n(i) + Y[0]);
   }
+  const run = (seg, at) => {             // seg all one residue, sitting next to more of it
+    const u = seg[0];
+    if (!seg.length || seg.some(x => x !== u) || u === 'Ter') return null;
+    let a = at; while (a > 0 && R[a - 1] === u) a--;
+    let b = at + (seg === X ? X.length : 0); while (b < R.length && R[b] === u) b++;
+    return (b - a) >= 3 ? { a, n: b - a, u } : null;
+  };
+  if (!X.length && Y.length) { const r = run(Y, i); if (r) return out(r.u + (r.a + 1) + '[' + (r.n + Y.length) + ']'); }
+  if (X.length && !Y.length) { const r = run(X, i); if (r) return out(r.u + (r.a + 1) + '[' + (r.n - X.length) + ']'); }
   if (!Y.length) return out((X.length === 1 ? n(i) : n(i) + '_' + n(i + X.length - 1)) + 'del');
   if (!X.length) return out(n(i - 1) + '_' + n(i) + 'ins' + Y.join(''));
   return out((X.length === 1 ? n(i) : n(i) + '_' + n(i + X.length - 1)) + 'delins' + Y.join(''));
@@ -3689,7 +3722,7 @@ function hgvsP(refD, altD, frameshift) {
 function mutationReport() {
   const R = editRef !== null ? editRef : structure.sequence, A = seq;
   const L = utr();
-  const refD = decode(R, null, L ? L : null);
+  const refD = decode(R, null, L ? L : (cmpRefStart != null ? cmpRefStart : null));
   const S = refD.start, E = refD.end - 1;
   const blocks = variantBlocks(R, A);
   // protein effect of a set of variants: the start codon moves with any length
@@ -4070,6 +4103,29 @@ pdfBtn.addEventListener('click', () => downloadReport(false));
 pdf1Btn.addEventListener('click', () => downloadReport(true));
 function updatePdfBtn() { pdfBtn.hidden = pdf1Btn.hidden = !(cmp && cmp.ops && cmp.ops.length && (editRef !== null || structure)) || (hosted && saver === null); }
 // ---------- end mutation report ----------
+
+
+// ---------- chosen start ----------
+let cmpRefStart = null;          // where the reference is read from, when the start was chosen
+// the base in ref that lines up with base j of seq, walking past the edits between them
+function refIndexOf(ref, s, j) {
+  if (ref === s) return j;
+  const ops = diffSeq(ref, s);
+  if (!ops) return j;
+  let d = 0;
+  for (const o of ops) {
+    if (o.t === 'ins' && o.b < j) d++;
+    else if (o.t === 'del' && o.b <= j) d--;
+  }
+  return j - d;
+}
+// a CDS START that lands on an ATG is a start the student chose: read from it
+utrIn.addEventListener('change', () => {
+  if (mode !== 'done') return;
+  const L = utr();
+  if (L && seq.substr(L, 3) === 'ATG' && orfStart !== L) selectOrf(L);
+});
+// ---------- end chosen start ----------
 
 renderTyped(false);
 capture.focus({ preventScroll: true });
