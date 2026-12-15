@@ -1031,7 +1031,12 @@
   }
   #q-pdf .ebtn:hover, #q-pdf .ebtn:focus-visible { color: #000; background: var(--accent); outline: none; }
   html.light #q-pdf .ebtn:hover, html.light #q-pdf .ebtn:focus-visible { color: #fff; }
-  #q-pdf .ebtn[hidden] { display: none; }
+  #q-pdf .ebtn[hidden], #q-pdf input[hidden] { display: none; }
+  #q-pdf input {
+    font: inherit; font-size: 12px; width: 18ch; min-width: 0; color: var(--fg); background: transparent;
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
+  }
+  #q-pdf input:focus { border-color: var(--accent); outline: none; }
 </style>
 </head>
 <body>
@@ -1098,7 +1103,7 @@
   <section class="quad" id="q-aa">
     <h2>Protein &middot; amino acid chain</h2>
     <div class="box" id="aa-box"><div class="chain" id="chain"></div></div>
-    <div id="q-pdf"><button class="ebtn" id="pdf-btn" type="button" hidden>Poster PDF</button><button class="ebtn" id="pdf1-btn" type="button" hidden>Single page PDF</button></div>
+    <div id="q-pdf"><input id="gene-title" type="text" placeholder="Gene title" aria-label="Gene title" autocomplete="off" spellcheck="false" hidden><button class="ebtn" id="pdf-btn" type="button" hidden>Poster PDF</button><button class="ebtn" id="pdf1-btn" type="button" hidden>Single page PDF</button></div>
   </section>
 </div>
 
@@ -1382,45 +1387,45 @@ function analyze(ref, seq, kind, refStart, seqStart) {
 
   let v;
   if (identical) {
-    v = { tone: 'ok', changed: false, text: 'Sequence matches the reference. Structure unchanged.' };
+    v = { tone: 'ok', changed: false, text: 'Sequence matches the reference.' };
   } else if (/^rRNA/.test(kind || '')) {
     v = { tone: 'mut', changed: true,
           text: 'rRNA gene altered (' + summary + '). Ribosomal RNA is never translated, so the change affects the RNA itself, not a protein; the chain below is for illustration only.' };
   } else if (seq.length < ref.length && ref.startsWith(seq)) {
     v = { tone: 'mut', changed: true,
-          text: 'Sequence is incomplete: ' + seq.length + ' of ' + ref.length + ' bases entered, so the protein is cut short. Structure changed.' };
+          text: 'Sequence is incomplete: ' + seq.length + ' of ' + ref.length + ' bases entered, so the protein is cut short.' };
   } else if (!mutRes.canBegin) {
     v = { tone: 'mut', changed: true,
-          text: 'Start codon destroyed (' + summary + '): no ATG remains, so translation cannot begin and no protein is made. Structure changed.' };
+          text: 'Start codon destroyed (' + summary + '): no ATG remains, so translation cannot begin and no protein is made.' };
   } else if (refPosOf(mutRes.start) !== refRes.start) {
     markFrom(0);
     v = { tone: 'mut', changed: true,
-          text: 'Start codon lost (' + summary + '): translation begins at a different ATG, so the protein is different. Structure changed.' };
+          text: 'Start codon lost (' + summary + '): translation begins at a different ATG, so the protein is different.' };
   } else if (sameChain) {
     v = { tone: 'ok', changed: false,
-          text: 'Mutation present (' + summary + '), but the amino acid chain is identical (silent). Structure unchanged.' };
+          text: 'Mutation present (' + summary + '), but the amino acid chain is identical (silent).' };
   } else if (frameshift) {
     markFrom(d);
     const tail = mutRes.terminated ? 'translation ends at a stop after ' + plural(mutResidues, 'residue')
                                    : 'no stop codon is reached';
     v = { tone: 'mut', changed: true,
           text: 'Frameshift (' + summary + '): the reading frame shifts from residue ' + (d + 1) +
-                ', so everything after it differs and ' + tail + '. Structure changed.' };
+                ', so everything after it differs and ' + tail + '.' };
   } else if (mutChain[d] === 'Stop' && refChain[d] !== 'Stop') {
     out.changedRes.set(d, refChain[d]);   // the premature stop itself
     v = { tone: 'mut', changed: true,
           text: 'Nonsense mutation (' + summary + '): a premature stop codon at residue ' + (d + 1) +
-                ' truncates the protein to ' + d + ' of ' + residues + ' residues. Structure changed.' };
+                ' truncates the protein to ' + d + ' of ' + residues + ' residues.' };
   } else if (net !== 0) {
     v = { tone: 'mut', changed: true,
           text: 'In-frame ' + (net > 0 ? 'insertion' : 'deletion') + ' (' + summary + '): the protein ' + (net > 0 ? 'gains ' : 'loses ') +
-                plural(Math.abs(net) / 3, 'residue') + ' near residue ' + (d + 1) + '. Structure changed.' };
+                plural(Math.abs(net) / 3, 'residue') + ' near residue ' + (d + 1) + '.' };
   } else {
     const list = [...out.changedRes.keys()].slice(0, 3)
       .map(k => (out.changedRes.get(k) || '—') + (k + 1) + ' → ' + mutChain[k]).join(', ');
     const more = out.changedRes.size > 3 ? ' and ' + (out.changedRes.size - 3) + ' more' : '';
     v = { tone: 'mut', changed: true,
-          text: 'Missense (' + summary + '): ' + list + more + '. The amino acid chain has changed, so the structure changed.' };
+          text: 'Missense (' + summary + '): ' + list + more + '.' };
   }
   out.verdict = v;
   return out;
@@ -3610,7 +3615,7 @@ try { if (localStorage.getItem('dna-theme') === 'light') setTheme(true); } catch
 // HGVS names for what changed between the reference and the edited sequence, and a
 // one-page, black-on-white letter PDF that shows it. The PDF is written by hand:
 // Courier and Helvetica are built into every PDF reader, so nothing is downloaded.
-const pdfBtn = $('pdf-btn'), pdf1Btn = $('pdf1-btn');
+const pdfBtn = $('pdf-btn'), pdf1Btn = $('pdf1-btn'), geneIn = $('gene-title');
 let pastedAcc = null;                  // accession from a pasted FASTA header, if any
 
 const p3 = abbr => (abbr === 'Stop' ? 'Ter' : abbr);
@@ -3761,6 +3766,7 @@ function makePdf(pages, PW, PH) {
   for (const ops of pages) {
     const body = ops.map(o => o.t === 'text'
       ? 'BT /' + o.f + ' ' + o.s + ' Tf ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' Td (' + esc(o.str) + ') Tj ET'
+      : o.t === 'fill' ? o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' ' + o.w.toFixed(2) + ' ' + o.h.toFixed(2) + ' re f'
       : o.t === 'rect' ? o.lw.toFixed(2) + ' w ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' ' + o.w.toFixed(2) + ' ' + o.h.toFixed(2) + ' re S'
       : o.w.toFixed(2) + ' w ' + o.x1.toFixed(2) + ' ' + o.y1.toFixed(2) + ' m ' + o.x2.toFixed(2) + ' ' + o.y2.toFixed(2) + ' l S').join('\n');
     const c = add('<< /Length ' + body.length + ' >>\nstream\n' + body + '\nendstream');
@@ -3791,6 +3797,8 @@ function buildSingle() {
   const text = (str, x, f, s) => ops.push({ t: 'text', str, x, y, f, s });
   const line = (x1, y1, x2, y2, w) => ops.push({ t: 'line', x1, y1, x2, y2, w: w || 0.6 });
 
+  const gene1 = (geneIn.value || '').trim();
+  if (gene1) { text(gene1, X0, 'F4', 18); y -= 24; }
   text(m.title, X0, 'F4', 16); y -= 22;
   text(p.text, X0, 'F3', 12); y -= 10;
   line(X0, y, 558, y, 0.8); y -= 18;
@@ -3894,18 +3902,83 @@ function buildPoster() {
   const cnum = i => (i < S ? String(i - S) : i <= E ? String(i - S + 1) : '*' + (i - E));
   const v0 = blocks[0];
 
-  // ---------- page 1: the name and the codon that changed ----------
+  // ---------- page 1: what changed, where, and the codons at the change ----------
   page();
-  let y = H - M - 10;
-  if (acc) { text(acc, M, y, 'F3', 16); y -= 20; }
-  const tS = fitSize(cName, 54, W - 2 * M, 0.6);
-  y -= tS; text(cName, M, y, 'F4', tS); y -= 14;
-  const pS = fitSize(p.text, 30, W - 2 * M);
-  y -= pS; text(p.text, M, y, 'F3', pS); y -= 64;
+  let y = H - M - 6;
+  const e1 = p.parts.filter(e => e.i >= 0).sort((a, b) => a.i - b.i)[0];
+  const n3 = x => Number(x).toLocaleString('en-US');
+  const letter = i => 'base ' + (i < S ? cnum(i) + ' (before the start codon)' : i <= E ? n3(i - S + 1) : cnum(i) + ' (after the stop codon)');
+  const plainChange = v => {
+    const n = v.rb - v.ra, k = v.alt.length;
+    const Cap = t => t[0].toUpperCase() + t.slice(1);
+    if (v.rep) { const was = v.rep.n - (v.kind === 'del' ? -n : k) / v.rep.unit.length; return 'The ' + v.rep.unit + ' repeat at ' + letter(v.rep.pos) + ' now has ' + v.rep.n + ' copies instead of ' + was; }
+    if (v.kind === 'sub') return Cap(letter(v.ra)) + ' changed from ' + v.ref + ' to ' + v.alt;
+    if (v.kind === 'del') return n === 1 ? Cap(letter(v.ra)) + ' removed' : n3(n) + ' bases removed, ' + letter(v.ra) + ' to ' + n3(v.rb - S);
+    if (v.kind === 'dup') return k + ' base' + (k > 1 ? 's' : '') + ' copied a second time, after ' + letter(v.ra - 1);
+    if (v.kind === 'ins') return k + ' base' + (k > 1 ? 's' : '') + ' added after ' + letter(v.ra - 1);
+    return Cap(letter(v.ra)) + (n > 1 ? ' to ' + n3(v.rb - S) : '') + ' replaced by ' + k + ' new base' + (k > 1 ? 's' : '');
+  };
+  const aaCount = cs => cs.filter(a => a !== 'Ter').length;
+  const plainProtein = () => {
+    const was = n3(aaCount(p.R));
+    if (p.text === 'p.(=)') return 'No amino acid changes';
+    if (p.text === 'p.(Met1?)') return 'The start codon is lost, so the protein does not start here';
+    if (!e1) return 'No amino acid changes';
+    const at = 'amino acid ' + n3(e1.i + 1);
+    if (/fsTer/.test(e1.text)) return 'The reading frame shifts at ' + at + '. The protein stops after ' + n3(aaCount(p.A)) + ' amino acids instead of ' + was;
+    if (/\d+Ter\)$/.test(e1.text)) return at[0].toUpperCase() + at.slice(1) + ' (' + p.R[e1.i] + ') becomes a stop. The protein stops after ' + n3(e1.i) + ' amino acids instead of ' + was;
+    if (/ext/.test(e1.text)) return 'The stop codon is lost, so the protein keeps going past amino acid ' + was;
+    if (/\[\d+\]/.test(e1.text)) { const m2 = e1.text.match(/\(([A-Z][a-z]{2})(\d+)\[(\d+)\]\)/); if (m2) return 'The run of ' + m2[1] + ' at amino acid ' + n3(m2[2]) + ' now has ' + m2[3]; }
+    if (e1.X === 1 && e1.Y === 1) return at[0].toUpperCase() + at.slice(1) + ' changes from ' + p.R[e1.i] + ' to ' + p.A[e1.i];
+    if (!e1.Y) return e1.X + ' amino acid' + (e1.X > 1 ? 's' : '') + ' removed, starting at ' + at;
+    if (!e1.X) return e1.Y + ' amino acid' + (e1.Y > 1 ? 's' : '') + ' added before ' + at;
+    return 'Amino acids from ' + n3(e1.i + 1) + ' on are replaced';
+  };
+  const gene = (geneIn.value || '').trim();
+  if (gene) { const gS = fitSize(gene, 40, W - 2 * M); y -= gS; text(gene, M, y, 'F4', gS); y -= 18; }
+  const LW = 92;
+  const row = (label, str, f, sz) => {
+    // one line when it fits, else two lines at a size still readable across a room
+    let s2 = sz, lines = [str];
+    const perLine = sz2 => Math.floor((W - 2 * M - LW) / (HW * sz2));
+    if (str.length > perLine(sz)) { s2 = Math.max(16, sz - 2); lines = wrap(str, perLine(s2)); if (lines.length > 2) { s2 = Math.max(13, (W - 2 * M - LW) * 2 / (HW * str.length)); lines = wrap(str, perLine(s2)); } }
+    lines.forEach((l, k) => { y -= s2 + (k ? 4 : 0); if (!k) text(label, M, y, 'F3', 13); text(l, M + LW, y, f, s2); });
+    y -= 10;
+  };
+  const changes = blocks.map(plainChange);
+  row('Change', changes[0] + (changes.length > 1 ? ', and ' + (changes.length - 1) + ' more' : ''), 'F3', 20);
+  row('Protein', plainProtein(), 'F3', 20);
+  row('Written as', m.title + '   ' + p.text, 'F4', 18);
+
+  // where the change sits in the coding DNA, drawn to scale
+  y -= 40;
+  const bx = M + LW, bw = W - 2 * M - LW - 10, bh = 18, cdsLen = E - S + 1;
+  const toX = i => bx + bw * Math.max(0, Math.min(1, (i - S) / cdsLen));
+  text('Coding DNA', M, y - 14, 'F3', 13);
+  // start and stop codons marked above the ends
+  text('start codon', bx, y + 18, 'F3', 10); line(bx, y + 14, bx, y, 1);
+  text('stop codon', bx + bw - 52, y + 18, 'F3', 10); line(bx + bw, y + 14, bx + bw, y, 1);
+  box(bx, y - bh, bw, bh, 1.2);
+  for (const v of blocks) {
+    const x1 = toX(v.ra), x2 = Math.max(x1 + 3, toX(v.rb));
+    ops.push({ t: 'fill', x: x1, y: y - bh, w: x2 - x1, h: bh });
+  }
+  // a round step that gives five to ten marks along the gene
+  const steps = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000];
+  const step = steps.find(t => cdsLen / t <= 10) || 50000;
+  const tickLbl = (b, x) => { const t = n3(b); text(t, x - t.length * 2.6, y - bh - 24, 'F3', 9.5); };
+  line(bx, y - bh, bx, y - bh - 10, 1); tickLbl(1, bx + 3);
+  for (let b = step; b < cdsLen - step * 0.6; b += step) {
+    const x = bx + bw * (b - 1) / cdsLen;
+    line(x, y - bh, x, y - bh - 7, 0.8); tickLbl(b, x);
+  }
+  line(bx + bw, y - bh, bx + bw, y - bh - 10, 1);
+  { const t = n3(cdsLen); text(t, bx + bw - t.length * 5.3, y - bh - 24, 'F3', 9.5); }
+  text('base', M, y - bh - 24, 'F3', 9.5);
+  y -= bh + 76;
 
   // the codons from the first amino acid that changes, the same count on each side
-  const e1 = p.parts.filter(e => e.i >= 0).sort((a, b) => a.i - b.i)[0];
-  let before = [], after = [];
+  let before = [], after = [], lead0 = 0;
   if (e1) {
     const rc = m.refD.codons, ac = e1.altD.codons;
     let nb, na;
@@ -3914,6 +3987,7 @@ function buildPoster() {
     else { nb = e1.X; na = e1.Y; }
     nb = Math.min(nb, 6); na = Math.min(na, 6);
     const lead = e1.i > 0 ? 1 : 0;      // one unchanged codon in front, unboxed, for context
+    lead0 = lead;
     before = rc.slice(e1.i - lead, e1.i + nb);
     after = ac.slice(e1.i - lead, e1.i + na);
   } else {                              // silent: the codon whose letters changed
@@ -3922,7 +3996,7 @@ function buildPoster() {
     if (k >= 0) { before = rc.slice(k, k + 1); after = ac.slice(k, k + 1); }
   }
   const most = Math.max(before.length, after.length, 1);
-  const CS = Math.min(56, ((W - 2 * M) / most - 30) / 1.8), CW = CS * 0.6;
+  const CS = Math.min(44, ((W - 2 * M) / most - 30) / 1.8), CW = CS * 0.6;
   const drawCodons = (cods, x, yy, other) => {
     let xx = x;
     for (let i = 0; i < cods.length; i++) {
@@ -3930,8 +4004,9 @@ function buildPoster() {
       const differs = !o || o.dna !== c.dna;
       const aaDiffers = !o || o.abbr !== c.abbr;
       text(c.dna, xx, yy, differs ? 'F2' : 'F1', CS);
-      text(c.stop ? 'Ter' : c.abbr, xx + 2, yy - 40, aaDiffers ? 'F4' : 'F3', 24);
-      if (aaDiffers || (!e1 && differs)) box(xx - 8, yy - 50, 3 * CW + 16, CS + 56, 2.2);
+      text(c.stop ? 'Ter' : c.abbr, xx + 2, yy - 40, aaDiffers || (e1 && e1.fs && i >= lead0) ? 'F4' : 'F3', 24);
+      const shifted = !!(e1 && e1.fs) && i >= lead0;   // past a frameshift a match is chance
+      if (aaDiffers || shifted || (!e1 && differs)) box(xx - 8, yy - 50, 3 * CW + 16, CS + 56, 2.2);
       xx += 3 * CW + 30;
     }
     return xx;
@@ -3966,8 +4041,9 @@ function buildPoster() {
   // Each line is split into the codons it is read as. After an insertion or a
   // deletion that is not a whole codon the two lines drift apart, which is the frameshift.
   page();
-  const DS = 30, DW = DS * 0.6, LBL = 96;
-  const fitCodons = Math.floor((W - 2 * M - LBL) / (4 * DW));
+  let DS = 30, DW = DS * 0.6;
+  const LBL = 96;
+  let fitCodons = Math.floor((W - 2 * M - LBL) / (4 * DW));
   const A = m.A;
   // where each variant sits in the changed sequence
   let cum = 0;
@@ -3990,6 +4066,14 @@ function buildPoster() {
     const st = decode(A, null, S2 >= 0 ? S2 : null).codons.find(c => c.stop);
     if (st) stopAt = st.pos;
   }
+  if (stopAt >= 0) {
+    const need = Math.ceil((stopAt + 3 - aw0) / 3) + 1;
+    if (need > fitCodons && need <= 14) {
+      DS = Math.max(16, (W - 2 * M - LBL) / (4 * 0.6 * need)); DW = DS * 0.6;
+      fitCodons = Math.floor((W - 2 * M - LBL) / (4 * DW));
+    }
+  }
+  let stopShown = false, refShownTo = -1;
   const drawRow = (str, from, s0, marks, yy, conv, others) => {
     let x = rowX0, cols = 0, run = null, lastX = 0;
     const close = () => { if (run !== null) { box(run - 3, yy - 8, lastX + DW - run + 6, DS + 8, 2); run = null; } };
@@ -3999,7 +4083,8 @@ function buildPoster() {
       const on = marks.has(i);
       if (on) { if (run === null) run = x; lastX = x; } else close();
       text(conv(str[i]), x, yy, on ? 'F2' : 'F1', DS);
-      if (others && others.stop === i) box(x - 4, yy - 11, 3 * DW + 8, DS + 14, 3);
+      if (others && others.stop === i && cols + 3 < fitCodons * 4) { box(x - 4, yy - 11, 3 * DW + 8, DS + 14, 3); stopShown = true; }
+      if (!others) refShownTo = i;
       x += DW; cols++;
     }
     close();
@@ -4009,7 +4094,7 @@ function buildPoster() {
     text(title, M, yTop, 'F4', 16);
     const yR = yTop - 52, yA = yR - 58;
     text('Original', M, yR + 4, 'F3', 13); text('Changed', M, yA + 4, 'F3', 13);
-    text('c.' + cnum(w0), M, yR - 12, 'F3', 9);
+    text('starts at', M, yR - 12, 'F3', 9); text(letter(w0), M, yR - 22, 'F3', 9);
     drawRow(R, w0, S, refMark, yR, conv, null);
     drawRow(A, aw0, S2, altMark, yA, conv, { delAt, stop: stopAt });
     return yA - 56;
@@ -4017,7 +4102,11 @@ function buildPoster() {
   let y2 = H - M - 16;
   y2 = drawPair("Coding DNA (5' to 3')", b => b, y2);
   y2 = drawPair("mRNA (5' to 3')", b => (b === 'T' ? 'U' : b), y2 - 10);
-  text('Each line is split into the codons it is read as. Boxes mark the change' + (stopAt >= 0 ? '; the heavy box is the new stop codon.' : '.'), M, y2, 'F3', 11);
+  for (const v of blocks) if ((v.kind === 'del' || v.kind === 'delins') && v.rb - 1 > refShownTo) {
+    text(n3(v.rb - v.ra) + ' bases removed, ' + letter(v.ra) + ' to ' + n3(v.rb - S) + '. Only the first are shown.', M, y2, 'F4', 12);
+    y2 -= 18;
+  }
+  text('Each line is split into the codons it is read as. Boxes mark the change' + (stopShown ? '; the heavy box is the new stop codon.' : '.'), M, y2, 'F3', 11);
   footer(2);
 
   // ---------- page 3: the protein, original over changed ----------
@@ -4035,13 +4124,13 @@ function buildPoster() {
   const avail = H - 2 * M - 40 - 2 * 30 - 30;          // space for the two chains' rows
   let AS = 0, per = 0;
   for (let s = 20; s >= 9; s -= 0.5) {
-    const pr = Math.floor((W - 2 * M - 50) / (4 * 0.6 * s));
+    const pr = Math.floor((W - 2 * M - 76) / (4 * 0.6 * s));
     const rows = Math.ceil(Rp.length / pr) + Math.ceil(Ap.length / pr);
     if (rows * s * 1.55 <= avail) { AS = s; per = pr; break; }
   }
   let a0 = 0, aEnd = Infinity;
   if (!AS) {
-    AS = 16; per = Math.floor((W - 2 * M - 50) / (4 * 0.6 * AS));
+    AS = 16; per = Math.floor((W - 2 * M - 76) / (4 * 0.6 * AS));
     const i0 = Math.max(0, p.i);
     a0 = Math.max(0, i0 - per - (i0 % per)); aEnd = a0 + 4 * per;
   }
@@ -4050,12 +4139,12 @@ function buildPoster() {
   const chain = (title, cs, changed) => {
     text(title, M, y3, 'F4', 16); y3 -= 10;
     const end = Math.min(cs.length, aEnd);
-    if (a0 > 0 || end < cs.length) { text('Residues ' + (a0 + 1) + '-' + end + ' of ' + cs.length + ' shown.', M + 260, y3 + 10, 'F3', 10); }
+    if (a0 > 0 || end < cs.length) { text('Amino acids ' + n3(a0 + 1) + ' to ' + n3(Math.min(end, aaCount(cs))) + ' of ' + n3(aaCount(cs)) + ' shown.', M + 260, y3 + 10, 'F3', 10); }
     for (let i = a0; i < end; i += per) {
       y3 -= RH;
-      text('p.' + (i + 1), M, y3, 'F3', 8);
+      text('amino acid ' + n3(i + 1), M, y3, 'F3', 7);
       for (let k = i; k < Math.min(end, i + per); k++) {
-        const x = M + 50 + (k - i) * 4 * AW;
+        const x = M + 76 + (k - i) * 4 * AW;
         const c = changed.get(k);
         text(cs[k], x, y3, c ? 'F2' : 'F1', AS);
         if (c) box(x - 2, y3 - AS * 0.3, 3 * AW + 4, AS * 1.15, AS > 12 ? 1.6 : 1);
@@ -4101,7 +4190,7 @@ async function downloadReport(single) {
 }
 pdfBtn.addEventListener('click', () => downloadReport(false));
 pdf1Btn.addEventListener('click', () => downloadReport(true));
-function updatePdfBtn() { pdfBtn.hidden = pdf1Btn.hidden = !(cmp && cmp.ops && cmp.ops.length && (editRef !== null || structure)) || (hosted && saver === null); }
+function updatePdfBtn() { geneIn.hidden = pdfBtn.hidden = pdf1Btn.hidden = !(cmp && cmp.ops && cmp.ops.length && (editRef !== null || structure)) || (hosted && saver === null); }
 // ---------- end mutation report ----------
 
 
