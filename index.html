@@ -3766,6 +3766,7 @@ function makePdf(pages, PW, PH) {
   for (const ops of pages) {
     const body = ops.map(o => o.t === 'text'
       ? 'BT /' + o.f + ' ' + o.s + ' Tf ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' Td (' + esc(o.str) + ') Tj ET'
+      : o.t === 'tri' ? [o.x1, o.y1, 'm', o.x2, o.y2, 'l', o.x3, o.y3, 'l f'].map(v => typeof v === 'number' ? v.toFixed(2) : v).join(' ')
       : o.t === 'fill' ? o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' ' + o.w.toFixed(2) + ' ' + o.h.toFixed(2) + ' re f'
       : o.t === 'rect' ? o.lw.toFixed(2) + ' w ' + o.x.toFixed(2) + ' ' + o.y.toFixed(2) + ' ' + o.w.toFixed(2) + ' ' + o.h.toFixed(2) + ' re S'
       : o.w.toFixed(2) + ' w ' + o.x1.toFixed(2) + ' ' + o.y1.toFixed(2) + ' m ' + o.x2.toFixed(2) + ' ' + o.y2.toFixed(2) + ' l S').join('\n');
@@ -3951,17 +3952,32 @@ function buildPoster() {
   row('Written as', m.title + '   ' + p.text, 'F4', 18);
 
   // where the change sits in the coding DNA, drawn to scale
-  y -= 40;
+  y -= 58;
   const bx = M + LW, bw = W - 2 * M - LW - 10, bh = 18, cdsLen = E - S + 1;
   const toX = i => bx + bw * Math.max(0, Math.min(1, (i - S) / cdsLen));
   text('Coding DNA', M, y - 14, 'F3', 13);
   // start and stop codons marked above the ends
-  text('start codon', bx, y + 18, 'F3', 10); line(bx, y + 14, bx, y, 1);
-  text('stop codon', bx + bw - 52, y + 18, 'F3', 10); line(bx + bw, y + 14, bx + bw, y, 1);
+  const arrowXs = blocks.slice(0, 3).map(v => (toX(v.ra) + Math.max(toX(v.ra) + 3, toX(v.rb))) / 2);
+  const nearStart = arrowXs.some(x => x < bx + 62), nearStop = arrowXs.some(x => x > bx + bw - 62);
+  // the end labels step aside when an arrow lands on top of them
+  text('start codon', nearStart ? Math.max(...arrowXs.filter(x => x < bx + 62)) + 12 : bx, y + 18, 'F3', 10); line(bx, y + 14, bx, y, 1);
+  text('stop codon', nearStop ? Math.min(...arrowXs.filter(x => x > bx + bw - 62)) - 64 : bx + bw - 52, y + 18, 'F3', 10); line(bx + bw, y + 14, bx + bw, y, 1);
   box(bx, y - bh, bw, bh, 1.2);
   for (const v of blocks) {
     const x1 = toX(v.ra), x2 = Math.max(x1 + 3, toX(v.rb));
     ops.push({ t: 'fill', x: x1, y: y - bh, w: x2 - x1, h: bh });
+  }
+  // an arrow down onto the first change, labeled
+  {
+    const top = y + 34, tip = y + 3;
+    for (const x of arrowXs) {
+      line(x, top, x, tip + 8, 2);
+      ops.push({ t: 'tri', x1: x, y1: tip, x2: x - 6, y2: tip + 10, x3: x + 6, y3: tip + 10 });
+    }
+    const xa = arrowXs[0];
+    const lbl = blocks.length > 1 ? 'mutations here' : 'mutation here', lw = lbl.length * 13 * 0.55;
+    const lx = Math.max(bx + 70, Math.min(bx + bw - 70 - lw, xa - lw / 2));
+    text(lbl, lx, top + 6, 'F4', 13);
   }
   // a round step that gives five to ten marks along the gene
   const steps = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000];
@@ -4052,7 +4068,28 @@ function buildPoster() {
   const altStart = i => i + placed.filter(v => v.rb <= i).reduce((t, v) => t + v.alt.length - v.ref.length, 0);
   const codonOf = (i, s0) => s0 + 3 * Math.floor((i - s0) / 3);
   const flank = Math.max(1, Math.floor((fitCodons - 2) / 3));
-  const w0 = Math.max(0, codonOf(v0.ra, S) - 3 * (p.fs ? 1 : flank));
+  // what a duplication or a repeat copied: underlined in both rows so the copy reads as a copy
+  const origRef = new Set(), origAlt = new Set(), repNotes = [];
+  let copyFrom = Infinity;
+  for (const v of placed) {
+    if (v.rep) {
+      const k = v.rep.unit.length, was = v.rep.n - (v.kind === 'del' ? -(v.rb - v.ra) : v.alt.length) / k;
+      const refEnd = v.kind === 'del' ? v.rep.pos + was * k : v.ra;
+      for (let i = v.rep.pos; i < refEnd; i++) if (!(v.kind === 'del' && i >= v.ra && i < v.rb)) origRef.add(i);
+      const a0 = altStart(v.rep.pos), aEnd = v.kind === 'del' ? a0 + v.rep.n * k : v.a;
+      for (let i = a0; i < aEnd; i++) origAlt.add(i);
+      copyFrom = Math.min(copyFrom, v.rep.pos);
+      repNotes.push({ v, was, aEnd: v.kind === 'del' ? aEnd : v.a + v.alt.length });
+    } else if (v.kind === 'dup') {
+      const L = v.alt.length;
+      for (let i = v.ra - L; i < v.ra; i++) origRef.add(i);
+      for (let i = v.a - L; i < v.a; i++) origAlt.add(i);
+      copyFrom = Math.min(copyFrom, v.ra - L);
+      repNotes.push({ v, aEnd: v.a + L });
+    }
+  }
+  let w0 = Math.max(0, codonOf(v0.ra, S) - 3 * (p.fs ? 1 : flank));
+  if (copyFrom < Infinity) w0 = Math.min(w0, Math.max(0, codonOf(copyFrom, S) - 3));   // the original is on the page
   const aw0 = altStart(w0);
   const refMark = new Set(), altMark = new Set(), delAt = new Set();
   for (const v of placed) {
@@ -4073,18 +4110,28 @@ function buildPoster() {
       fitCodons = Math.floor((W - 2 * M - LBL) / (4 * DW));
     }
   }
-  let stopShown = false, refShownTo = -1;
-  const drawRow = (str, from, s0, marks, yy, conv, others) => {
-    let x = rowX0, cols = 0, run = null, lastX = 0;
+  let stopShown = false, refShownTo = -1, altShownTo = -1;
+  const drawRow = (str, from, s0, marks, yy, conv, others, under) => {
+    let x = rowX0, cols = 0, run = null, lastX = 0, saidOrig = false, saidCopy = false;
     const close = () => { if (run !== null) { box(run - 3, yy - 8, lastX + DW - run + 6, DS + 8, 2); run = null; } };
     for (let i = from; i < str.length && cols < fitCodons * 4 - 1; i++) {
       if (i > from && ((i - s0) % 3 + 3) % 3 === 0) { close(); x += DW; cols++; }
       if (others && others.delAt.has(i)) line(x - 1.5, yy - 8, x - 1.5, yy + DS, 2);
       const on = marks.has(i);
       if (on) { if (run === null) run = x; lastX = x; } else close();
-      text(conv(str[i]), x, yy, on ? 'F2' : 'F1', DS);
+      text(conv(str[i]), x, yy, on || under.has(i) ? 'F2' : 'F1', DS);
+      if (under.has(i)) line(x - 0.5, yy - 5, x + DW + (under.has(i + 1) ? 0.5 : -1), yy - 5, 1.6);
+      if (others && copyFrom < Infinity) {
+        if (under.has(i) && !saidOrig) {
+          // a short original gets its label ending at it, so it never runs into "copy"
+          let len = 0; while (under.has(i + len)) len++;
+          const tx = len < 4 ? x + len * DW - 8 * 9 * 0.52 : x;
+          text('original', tx, yy + DS + 3, 'F3', 9); saidOrig = true;
+        }
+        if (on && !saidCopy) { text('copy', x, yy + DS + 3, 'F4', 9); saidCopy = true; }
+      }
       if (others && others.stop === i && cols + 3 < fitCodons * 4) { box(x - 4, yy - 11, 3 * DW + 8, DS + 14, 3); stopShown = true; }
-      if (!others) refShownTo = i;
+      if (!others) refShownTo = i; else altShownTo = i;
       x += DW; cols++;
     }
     close();
@@ -4095,8 +4142,8 @@ function buildPoster() {
     const yR = yTop - 52, yA = yR - 58;
     text('Original', M, yR + 4, 'F3', 13); text('Changed', M, yA + 4, 'F3', 13);
     text('starts at', M, yR - 12, 'F3', 9); text(letter(w0), M, yR - 22, 'F3', 9);
-    drawRow(R, w0, S, refMark, yR, conv, null);
-    drawRow(A, aw0, S2, altMark, yA, conv, { delAt, stop: stopAt });
+    drawRow(R, w0, S, refMark, yR, conv, null, origRef);
+    drawRow(A, aw0, S2, altMark, yA, conv, { delAt, stop: stopAt }, origAlt);
     return yA - 56;
   };
   let y2 = H - M - 16;
@@ -4105,6 +4152,12 @@ function buildPoster() {
   for (const v of blocks) if ((v.kind === 'del' || v.kind === 'delins') && v.rb - 1 > refShownTo) {
     text(n3(v.rb - v.ra) + ' bases removed, ' + letter(v.ra) + ' to ' + n3(v.rb - S) + '. Only the first are shown.', M, y2, 'F4', 12);
     y2 -= 18;
+  }
+  for (const r of repNotes) {
+    const more = r.aEnd - 1 > altShownTo ? ' Only the first are shown.' : '';
+    const t = r.v.rep ? r.v.rep.unit + ' repeat: ' + r.was + ' copies became ' + r.v.rep.n + '.' + more
+      : (r.v.alt.length > 1 ? r.v.alt.length + ' bases' : 'One base') + ' copied. The underlined bases are the original; the boxed ones are the copy.' + more;
+    text(t, M, y2, 'F4', 12); y2 -= 18;
   }
   text('Each line is split into the codons it is read as. Boxes mark the change' + (stopShown ? '; the heavy box is the new stop codon.' : '.'), M, y2, 'F3', 11);
   footer(2);
