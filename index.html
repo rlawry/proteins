@@ -2344,6 +2344,7 @@ function flipDirection() {
   setTimeout(() => {
     flipped = !flipped; editRef = null;
     seq = reverseOf(seq);
+    reapplyStart();
     origin = origin.slice().reverse();
     mode = 'busy';
     run(seq, { quiet: true, focus: flipBtn });
@@ -2638,7 +2639,8 @@ function swapStrands() {
   c.classList.add('slide-left');
   setTimeout(() => {
     swapped = !swapped; editRef = null;
-    seq = complementOf(seq);      // base for base; the order does not change
+    seq = complementOf(seq);
+    reapplyStart();      // base for base; the order does not change
     mode = 'busy';
     run(seq, { quiet: true });    // rebuilds everything, no decoding cascade
     [a, c].forEach(b => {
@@ -3313,7 +3315,8 @@ const nBases = () => dnaSpans.length;
 const rawPos = i => (flipped ? nBases() - i : i + 1);        // display index -> typed position
 const dispIdx = p => (flipped ? nBases() - p : p - 1);       // typed position -> display index
 const utrIn = $('utr-off');
-const utr = () => { const v = parseInt(utrIn.value, 10); return v > 1 && v <= nBases() ? v - 1 : 0; };   // bases ahead of c.1
+const utrPlain = () => { const v = parseInt(utrIn.value, 10); return v > 1 && v <= nBases() ? v - 1 : 0; };
+const utr = () => (swapped || flipped ? 0 : utrPlain());   // CDS START belongs to the coding strand as pasted   // bases ahead of c.1
 // HGVS c. numbering: c.1 is the first base after the lead UTR, and the UTR counts
 // back from c.-1. There is no c.0.
 const toUser = raw => { const L = utr(); return !L ? raw : raw > L ? raw - L : raw - L - 1; };
@@ -4260,6 +4263,12 @@ function refIndexOf(ref, s, j) {
     else if (o.t === 'del' && o.b <= j) d--;
   }
   return j - d;
+}
+function reapplyStart() {
+  orfStart = null; frameOverride = null;
+  if (swapped || flipped) return;
+  const L = utrPlain();
+  if (L && seq.substr(L, 3) === 'ATG') { orfStart = L; frameOverride = L % 3; }
 }
 // a CDS START that lands on an ATG is a start the student chose: read from it
 utrIn.addEventListener('change', () => {
