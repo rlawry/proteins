@@ -1089,7 +1089,8 @@
       <span class="eg"><span class="lbl">select</span>
       <input id="sel-a" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Start position">
       <span class="lbl">to</span>
-      <input id="sel-b" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="End position"></span>
+      <input id="sel-b" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="End position">
+      <button class="ebtn" id="ed-find" type="button" title="Scroll to the selected bases">FIND</button></span>
       <span class="eg"><button class="ebtn" id="ed-del" type="button" title="Delete the selected bases">DEL</button>
       <button class="ebtn" id="ed-ins" type="button" aria-pressed="false" title="Insert after the first selected base">INS</button>
       <button class="ebtn" id="ed-run" type="button" title="Read the edited sequence">RUN</button>
@@ -3522,7 +3523,7 @@ const endDrag = e => {
   if (!drag) return;
   const d = drag; drag = null;
   if (d.moved) return;
-  if (d.el.classList.contains('orf') && d.el.dataset.orf !== undefined) { selectOrf(+d.el.dataset.orf); return; }
+  if (d.el.classList.contains('orf') && d.el.dataset.orf !== undefined && !cdsLocked()) { selectOrf(+d.el.dataset.orf); return; }
   setSel(d.start, d.start);
 };
 dnaQ.box.addEventListener('pointerup', endDrag);
@@ -4271,11 +4272,35 @@ function reapplyStart() {
   if (L && seq.substr(L, 3) === 'ATG') { orfStart = L; frameOverride = L % 3; }
 }
 // a CDS START that lands on an ATG is a start the student chose: read from it
-utrIn.addEventListener('change', () => {
+let cdsTimer = 0, cdsApplied = null;
+function applyCdsStart() {
   if (mode !== 'done') return;
+  const typing = document.activeElement === utrIn;
   const L = utr();
-  if (L && seq.substr(L, 3) === 'ATG' && orfStart !== L) selectOrf(L);
-});
+  if (L && seq.substr(L, 3) === 'ATG') {
+    if (orfStart !== L) { selectOrf(L); cdsApplied = L; }
+  } else if (!utrIn.value && cdsApplied !== null && orfStart === cdsApplied) {
+    cdsApplied = null; resetStart();                 // box cleared: back to the first ATG
+  }
+  if (typing) setTimeout(() => utrIn.focus({ preventScroll: true }), 0);
+}
+utrIn.addEventListener('input', () => { clearTimeout(cdsTimer); cdsTimer = setTimeout(applyCdsStart, 500); });
+utrIn.addEventListener('change', () => { clearTimeout(cdsTimer); applyCdsStart(); });
+const cdsLocked = () => { const L = utr(); return !!(L && seq.substr(L, 3) === 'ATG'); };
+
+// FIND: bring the selection into view and make it blink
+function findSel() {
+  if (mode !== 'done') return;
+  if (!sel && !selFromInputs(false)) { nudge(selA); return; }
+  const first = dnaSpans[sel.a];
+  first.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  const root = getComputedStyle(document.documentElement);
+  const on = { backgroundColor: root.getPropertyValue('--flash').trim(), color: root.getPropertyValue('--flash-fg').trim() };
+  const off = { backgroundColor: 'transparent' };
+  for (let i = sel.a; i <= Math.min(sel.b, sel.a + 300); i++)
+    dnaSpans[i].animate([off, on, off, on, off, on, off], { duration: 1600, easing: 'steps(1, end)' });
+}
+$('ed-find').addEventListener('click', findSel);
 // ---------- end chosen start ----------
 
 renderTyped(false);
